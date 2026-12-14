@@ -717,6 +717,16 @@ class Broker:
     def equity(self):
         return self.cap0 + self.profit + self.openprofit()
 
+    def open_result(self, last_t, last_px):
+        """期末仍未平倉的 lot，當作在該股最後一根有效 K 線收盤平倉（last_t, last_px: (N,)）。
+        回測用來避免「只算已平倉交易」的偏差（不認賠的策略只會留下賺錢的已平倉交易）。"""
+        names = ["s", "t_in", "t_out", "dir", "px_in", "px_out", "id", "w"]
+        v = self.lot_valid() & (self.lq > EPS)
+        r, c = np.nonzero(v)
+        w = self.lq[r, c] / np.where(self.lq0[r, c] > 0, self.lq0[r, c], 1)
+        vals = [r, self.lt[r, c], last_t[r], self.d[r], self.lpx[r, c], last_px[r], self.lid[r, c], w]
+        return {k: np.asarray(x) for k, x in zip(names, vals)}
+
     def result(self):
         names = ["s", "t_in", "t_out", "dir", "px_in", "px_out", "id", "w"]
         if not self.trades:

@@ -132,4 +132,8 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
         rt.bi = rt.bi + valid
     tr = S.result()
     info = dict(seconds=_time.time() - tt, notes=sorted(S.notes), open_lots=int(S.n.sum()))
+    va = valid_all[t0:t1]
+    last_t = t0 + (va.shape[0] - 1 - np.argmax(va[::-1], 0))  # 各股最後一根有效 K 線
+    last_px = Cl[last_t, np.arange(N)]
+    info["open"] = S.open_result(last_t, last_px)
     return tr, info

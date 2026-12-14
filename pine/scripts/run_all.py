@@ -1,6 +1,7 @@
 """全市場回測（PLAN 階段 4）。
 
 對 verify_all.csv 中 status=pass 的策略，在整張 panel（全部股票 × 全部日期）上執行（conservative=True），
+期末未平倉部位預設以該股最後一根收盤價計入（--closed-only 恢復舊行為）；另報固定格數組合 Sharpe（*_shK*），
 輸出：
   - 交易紀錄 parquet（每筆：sid, s, t_in, t_out, dir, px_in, px_out, w；只存進場前一天在 ≥1,000 萬股票池內的交易）
     ——大檔，上傳 Release，不 commit。s/t_in/t_out 是 panel 的欄/列索引。
@@ -142,6 +143,11 @@ def portfolio_stats(tr, P, U25, grp, p1, p2, seed):
             out[f"{gname}_mdd{sn}"] = pf["mdd"]
             out[f"{gname}_sh{sn}_c20"] = perf(ret2, a, b)["sharpe"]
             out[f"{gname}_expo{sn}"] = float((den[a:b] > 0).mean())
+            # 固定格數組合：每個部位 1/K（K = 該段每日持股數中位），持股少於 K 時其餘放現金
+            # （避免「訊號少的日子少數部位權重過大」撐起 Sharpe）
+            dd = den[a:b]
+            K = max(1.0, float(np.median(dd[dd > 0]))) if (dd > 0).any() else 1.0
+            out[f"{gname}_shK{sn}"] = perf(ret * den / np.maximum(den, K), a, b)["sharpe"]
         Ug = U25 & (grp == gv)[None, :]
         for tag, st in (("R", False), ("RT", True)):
             if gname == "B" and st:
@@ -165,6 +171,8 @@ def main():
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--trades", default="")
     ap.add_argument("--summary", required=True)
+    ap.add_argument("--closed-only", action="store_true",
+                    help="舊行為：只計已平倉交易（預設會把期末未平倉部位以該股最後收盤價計入）")
     ap.add_argument("--no-pooc", action="store_true",
                     help="把 process_orders_on_close=true 改成 false（收盤成交 → 下一根開盤成交），做敏感度測試")
     a = ap.parse_args()
@@ -204,6 +212,9 @@ def main():
             tr, info = run(src, meta, P, conservative=True)
             signal.alarm(0)
             row["open_lots"] = info["open_lots"]
+            if not a.closed_only and len(info["open"]["s"]):
+                op = info["open"]
+                tr = {k: np.concatenate([tr[k], op[k].astype(tr[k].dtype)]) for k in tr}
             row.update(summarize(tr, P, U25, U10, grp, p1, p2))
             row.update(portfolio_stats(tr, P, U25, grp, p1, p2, int(sid, 16) % (2 ** 31)))
             if a.trades and len(tr["s"]):

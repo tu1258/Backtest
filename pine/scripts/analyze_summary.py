@@ -77,11 +77,18 @@ def main():
     c4b = c3b & (ok["B_sh1"] > 0.5) & (ok["B_sh2"] > 0.5) & (ok["B_sh1"] > ew["EW_B1"]) & (ok["B_sh2"] > ew["EW_B2"])
     ok["pass_luck_rt"] = c3b
     ok["pass_B_rt"] = c4b
+    # 固定格數關卡（第 6 次執行加入）：組合改成每格 1/K（K=該段每日持股數中位、不足放現金）後 A 兩段仍 > 0.5。
+    # 84df397625 等「訊號少的日子少數部位權重過大」撐起的 Sharpe 會在這裡掉下來。
+    if "A_shK1" in ok.columns:
+        c5 = (ok["A_shK1"] > 0.5) & (ok["A_shK2"] > 0.5)
+        ok["pass_slots"] = c5
+        ok["pass_all"] = c4b & c5 & (ok["B_shK1"] > 0.5) & (ok["B_shK2"] > 0.5)
     # 真實 vs 隨機：真實策略比自己的隨機對照好多少
     ok["edge_vs_R"] = ok["A_min"] - ok["RA_min"]
     cols = ["id", "name", "n_all", "short_frac", "u25_hold", "A_sh1", "A_sh2", "A_sh1_c20", "A_sh2_c20", "RA_sh1", "RA_sh2",
             "RTA_sh1", "RTA_sh2", "B_sh1", "B_sh2", "A_cagr1", "A_cagr2", "A_mdd1", "A_mdd2", "pass_A", "pass_cost",
-            "pass_luck", "pass_B", "pass_luck_rt", "pass_B_rt"]
+            "pass_luck", "pass_B", "pass_luck_rt", "pass_B_rt"] + \
+        [c for c in ("A_shK1", "A_shK2", "B_shK1", "B_shK2", "open_lots", "pass_slots", "pass_all") if c in ok.columns]
     sel = ok.sort_values("A_min", ascending=False)[cols]
     sel.head(200).to_csv(os.path.join(a.outdir, "selection_top200.csv"), index=False)
     L = ["# 階段 4 全市場回測總覽（自動產生）", ""]
@@ -96,6 +103,9 @@ def main():
              f" → B 組也成立 {int(c4.sum())}")
     L.append(f"- 替代運氣關卡（只用 RT 對照最大值 {luck_rt:.2f}，且比自己的 R/RT 對照高 0.2）：{int(c3b.sum())} → B 組也成立 {int(c4b.sum())}："
              + "、".join(ok.loc[c4b, "id"]))
+    if "pass_slots" in ok.columns:
+        L.append(f"- 固定格數組合（每格 1/K）A 兩段 > 0.5：{int(ok['pass_slots'].sum())}；與替代運氣關卡、B 組（含固定格數）全部通過："
+                 f"{int(ok['pass_all'].sum())}：" + "、".join(ok.loc[ok["pass_all"], "id"]))
     L.append("")
     L.append("## A 組 min Sharpe 前 25 名")
     L.append("")
