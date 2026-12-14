@@ -39,10 +39,11 @@ def grid(px, up, tick):
 
 class Broker:
     def __init__(self, rt, pyramiding=1, pooc=False, mintick=0.01, conservative=True, initial_capital=1e6,
-                 qty_type="fixed", qty_value=1.0, has_order=False, version=5):
+                 qty_type="fixed", qty_value=1.0, has_order=False, version=5, snap=False):
         self.rt = rt
         N = self.N = rt.N
         self.pyr = int(max(1, min(int(pyramiding or 1), 20)))
+        self.snap = bool(snap)  # 成交價放到最小跳動格（PineTS/TV 驗證用；回測用原始價格）
         self.v5 = int(version or 5) <= 5  # v5：價格腿（limit/stop/trail_price）優先於 tick 腿
         # 容量：strategy.order 不受 pyramiding 限制，給較大的 lot 容量
         self.P = P = max(self.pyr, 20) if has_order else self.pyr
@@ -97,6 +98,8 @@ class Broker:
         """sel: (N,P) 要平的 lot；px: (N,) 成交價；frac: (N,) 平掉所選 lot 總量的比例（None = 全部）。"""
         if not sel.any():
             return
+        if self.snap:
+            px = np.round(px / self.tick) * self.tick
         if frac is not None:
             frac = np.clip(np.where(np.isnan(frac), 1.0, frac), 0, 1)
             # 依 FIFO 從所選 lot 中平掉 frac × 所選總量
@@ -203,6 +206,8 @@ class Broker:
         q = np.where((q > 0) & np.isfinite(q), q, 1.0)
         r = np.nonzero(m)[0]
         j = self.n[r]
+        if self.snap:
+            px = np.round(px / self.tick) * self.tick
         self.lpx[r, j] = px[r]
         self.lq[r, j] = q[r]
         self.lq0[r, j] = q[r]

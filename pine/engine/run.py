@@ -23,7 +23,7 @@ def load_panel(path="/tmp/panel/panel.npz", cols=None):
     return d
 
 
-def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False, trace=None):
+def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False, trace=None, snap=None):
     """P: panel dict（O,H,L,C,V,dates）。cols：只跑部分股票（index 陣列）。回傳 (trades dict, info)。"""
     O, Hh, Lw, Cl, Vo = P["O"], P["H"], P["L"], P["C"], P["V"]
     if cols is not None:
@@ -46,7 +46,8 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
     S = Broker(rt, pyramiding=sa.get("pyramiding", 1) or 1, pooc=bool(sa.get("process_orders_on_close", False)),
                conservative=conservative, initial_capital=float(sa.get("initial_capital", 1e6) or 1e6),
                qty_type=sa.get("default_qty_type", "fixed"), qty_value=sa.get("default_qty_value", 1),
-               has_order=bool(meta.get("has_order", False)), version=meta.get("ver", 5))
+               has_order=bool(meta.get("has_order", False)), version=meta.get("ver", 5),
+               snap=(not conservative) if snap is None else snap)
     env = Env()
     env.S = S
     env.V = {k: np.full(N, nan) for k in meta["vkeys"]}
@@ -116,13 +117,17 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
             B["ta_iii"] = np.where(rng != 0, (2 * c - h - l) / np.where(rng != 0, rng, 1) * v, 0)
             B["ta_wvad"] = np.where(rng != 0, (c - o) / np.where(rng != 0, rng, 1) * v, 0)
             pv_ = np.where(valid, v, pv_)
-        S.process_bar(t, o, h, l, c, valid)
+        if S.snap:  # PineTS：撮合用的 K 線價格在最小跳動格上
+            so, sh, sl, sc = (np.round(x / S.tick) * S.tick for x in (o, h, l, c))
+            S.process_bar(t, so, sh, sl, sc, valid)
+        else:
+            S.process_bar(t, o, h, l, c, valid)
         step(valid)
         if trace is not None:
             for k in trace:
                 x = env.V.get(k)
                 trace[k].append(np.array(x, dtype=float).copy() if x is not None else None)
-        S.after_script(t, c, valid)
+        S.after_script(t, np.round(c / S.tick) * S.tick if S.snap else c, valid)
         rt.pc = np.where(valid, c, rt.pc)
         rt.bi = rt.bi + valid
     tr = S.result()
