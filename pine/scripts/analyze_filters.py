@@ -76,7 +76,7 @@ def main():
     eff = eff.sort_values("dA_med", ascending=False)
     eff.to_csv(os.path.join(a.outdir, "filters_effect" + a.tag + ".csv"), index=False)
     L = [f"# 濾網／市況疊加總覽（自動產生，analyze_filters.py；股票池 ≥{a.univ}00 萬）", ""]
-    L.append(f"- 策略 {n_strat} 個 × 單層濾網 {f['filter'].nunique()} 個 = 試過 {n_combo} 個組合"
+    L.append(f"- 策略 {n_strat} 個 × 濾網 {f['filter'].nunique()} 種（單層 {(~f['filter'].str.contains('&')).sum() // max(n_strat, 1)} 種） = 試過 {n_combo} 個組合"
              f"（交易數兩段都 ≥ {a.min_n} 的 {int(f['n_ok'].sum())} 個）。")
     L.append("- 基準 Sharpe：" + "、".join(f"{k} {v:.2f}" for k, v in ew.items()))
     L.append(f"- 運氣上限（同濾網的 RT 隨機對照 min(前,後) Sharpe，在所有組合中的最大值）：{luck:.2f}（99.9 分位 {luck_q999:.2f}）")
