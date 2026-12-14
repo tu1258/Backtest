@@ -55,10 +55,10 @@ def main():
     ok = d[d["status"] == "ok"].copy()
     bm = benchmarks(load_panel(a.panel))
     ew = {k: v["sharpe"] for k, v in bm.items()}
-    ok["A_min"] = ok[["A_sh1", "A_sh2"]].min(1)
-    ok["RA_min"] = ok[["RA_sh1", "RA_sh2"]].min(1)
-    ok["RTA_min"] = ok[["RTA_sh1", "RTA_sh2"]].min(1)
-    ok["B_min"] = ok[["B_sh1", "B_sh2"]].min(1)
+    ok["A_min"] = ok[["A_sh1", "A_sh2"]].min(axis=1, skipna=False)
+    ok["RA_min"] = ok[["RA_sh1", "RA_sh2"]].min(axis=1, skipna=False)
+    ok["RTA_min"] = ok[["RTA_sh1", "RTA_sh2"]].min(axis=1, skipna=False)
+    ok["B_min"] = ok[["B_sh1", "B_sh2"]].min(axis=1, skipna=False)
     luck = float(np.nanmax(np.r_[ok["RA_min"].values, ok["RTA_min"].values]))
     luck_q99 = float(np.nanquantile(np.r_[ok["RA_min"].values, ok["RTA_min"].values], 0.99))
     c1 = (ok["A_sh1"] > 0.5) & (ok["A_sh2"] > 0.5) & (ok["A_sh1"] > ew["EW_A1"]) & (ok["A_sh2"] > ew["EW_A2"])
@@ -69,11 +69,19 @@ def main():
     ok["pass_cost"] = c2
     ok["pass_luck"] = c3
     ok["pass_B"] = c4
+    # 替代運氣關卡（第 5 次執行加入）：R 對照保留了真實策略的進場日與方向（＝擇時資訊，不是純運氣），
+    # 例如 0784669cd3 的 R 版 min Sharpe 1.16、真實版 -1.45。所以另報：運氣上限只用 RT（日期也打亂）的最大值，
+    # 並要求真實策略比自己的 R、RT 對照都高 0.2 以上（選股與擇時都有貢獻）。
+    luck_rt = float(np.nanmax(ok["RTA_min"].values))
+    c3b = c2 & (ok["A_min"] > luck_rt) & (ok["A_min"] > ok["RA_min"] + 0.2) & (ok["A_min"] > ok["RTA_min"] + 0.2)
+    c4b = c3b & (ok["B_sh1"] > 0.5) & (ok["B_sh2"] > 0.5) & (ok["B_sh1"] > ew["EW_B1"]) & (ok["B_sh2"] > ew["EW_B2"])
+    ok["pass_luck_rt"] = c3b
+    ok["pass_B_rt"] = c4b
     # 真實 vs 隨機：真實策略比自己的隨機對照好多少
     ok["edge_vs_R"] = ok["A_min"] - ok["RA_min"]
     cols = ["id", "name", "n_all", "short_frac", "u25_hold", "A_sh1", "A_sh2", "A_sh1_c20", "A_sh2_c20", "RA_sh1", "RA_sh2",
             "RTA_sh1", "RTA_sh2", "B_sh1", "B_sh2", "A_cagr1", "A_cagr2", "A_mdd1", "A_mdd2", "pass_A", "pass_cost",
-            "pass_luck", "pass_B"]
+            "pass_luck", "pass_B", "pass_luck_rt", "pass_B_rt"]
     sel = ok.sort_values("A_min", ascending=False)[cols]
     sel.head(200).to_csv(os.path.join(a.outdir, "selection_top200.csv"), index=False)
     L = ["# 階段 4 全市場回測總覽（自動產生）", ""]
@@ -86,6 +94,8 @@ def main():
     L.append(f"- 真實減自己的隨機版（A 組 min Sharpe）：中位 {ok['edge_vs_R'].median():+.3f}，> 0 的比例 {(ok['edge_vs_R'] > 0).mean():.0%}")
     L.append(f"- 通過：A 組兩段 > 0.5 且勝等權 {int(c1.sum())} → 扣 0.2% 成本仍正 {int(c2.sum())} → 超過運氣上限 {int(c3.sum())}"
              f" → B 組也成立 {int(c4.sum())}")
+    L.append(f"- 替代運氣關卡（只用 RT 對照最大值 {luck_rt:.2f}，且比自己的 R/RT 對照高 0.2）：{int(c3b.sum())} → B 組也成立 {int(c4b.sum())}："
+             + "、".join(ok.loc[c4b, "id"]))
     L.append("")
     L.append("## A 組 min Sharpe 前 25 名")
     L.append("")

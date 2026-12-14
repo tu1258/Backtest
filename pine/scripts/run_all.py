@@ -165,6 +165,8 @@ def main():
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--trades", default="")
     ap.add_argument("--summary", required=True)
+    ap.add_argument("--no-pooc", action="store_true",
+                    help="把 process_orders_on_close=true 改成 false（收盤成交 → 下一根開盤成交），做敏感度測試")
     a = ap.parse_args()
 
     ver = {r["id"]: r for r in csv.DictReader(open(a.verify))}
@@ -196,6 +198,9 @@ def main():
             signal.signal(signal.SIGALRM, _alarm)
             signal.alarm(a.timeout)
             src, meta = transpile(s["code"])
+            if a.no_pooc:
+                row["pooc_orig"] = bool(meta["strategy"].get("process_orders_on_close", False))
+                meta["strategy"]["process_orders_on_close"] = False
             tr, info = run(src, meta, P, conservative=True)
             signal.alarm(0)
             row["open_lots"] = info["open_lots"]
@@ -217,7 +222,7 @@ def main():
         row["sec"] = round(time.time() - t0, 1)
         rows.append(row)
         print(k, sid, row["status"], row["sec"], row.get("n_all"), row.get("u25_avg10"), flush=True)
-        if k % 10 == 9 or k == len(ids) - 1:
+        if True:  # 每個策略都寫一次（小檔，避免中斷時遺失）
             allk = []
             for r_ in rows:
                 for kk in r_:
