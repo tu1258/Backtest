@@ -52,10 +52,14 @@
 2d. [x] 第 4 輪全市場回測（run 49365187771）完成：1,816 ok、1 error。`bt_summary.csv`、`stage4_overview.md`、`selection_top200.csv` 已更新，
    第 2 輪改名 `*_run2.*`。pass_all（替代運氣關卡＋B 組＋固定格數）＝ 2：0a3ba81c81、65a01ec272（都是收盤成交）。
    改隔日開盤（`--no-pooc`）→ 都不過（`pooc_sensitivity_run4_pass.csv`）。參數鄰近（`param_neighbors_pass2.csv`）在收盤成交下穩定。
-2b. [ ] **全量驗證已觸發（run 49374952621，19:39 UTC 起，本次結束時尚未跑完）**。下一次：確認完成後用 REST 下載 Release 的
-   `verify_all.csv`、`verify_all_diffs.json` 放進 `pine/results/`（舊的改名 `verify_all_run49309575035.csv` 保留），
-   找出「新通過、不在 bt_summary.csv」的策略，用 `run_all.py --ids ... --summary /tmp/out/bt_extra.csv`（本機約 30 秒/策略）補跑，
-   合併進 `bt_summary.csv` 後重跑 `analyze_summary.py`。若新通過的策略很多（> 80），改觸發 `pine/triggers/backtest.txt` 全量重跑。
+2b. [x] 全量驗證 run 49374952621 完成：**1,842 / 2,463 通過**（fail 269、unsupported 173、no_trades 109、pinets_error 58、py_error 12）。
+   `pine/results/verify_all.csv`、`verify_all_diffs.json` 已更新（舊的改名 `*_run49309575035.*`）。新通過 30 個已本機補跑並併入
+   `bt_summary.csv`（1,847 列：ok 1,844、timeout 2（8a3fcf52cc、b4dc98d232，本機 900 秒逾時）、error 1）。重跑 `analyze_summary.py`：
+   **結論不變**——pass_all 仍只有 0a3ba81c81、65a01ec272（收盤成交）；固定格數 A > 0.5 從 31 → 32。
+   - 新失去「通過」的 5 個：4 個 `parse:`（理由空白，本機都能解析、只是慢 5–37 秒 → 應是 Actions 上的解析逾時，不是退步），
+     0702f791ae 用到 `timenow`（依執行當下時間決定是否 close_all，結果不固定，本來就不該算數）。它們仍留在 bt_summary（之前已回測）。
+   - 30 個新策略的交易紀錄（`bt_trades_extra.parquet`，約 55MB）**無法從本機上傳到 Release**（uploads.github.com 被代理擋，HTTP 415），
+     沒有硬繞。之後需要時用 workflow 重跑這 30 個，或全量重跑時一併產生。
 3. [ ] 統計控制（PLAN 第 3 節）：`analyze_summary.py` 已實作第一版（A 組兩段 Sharpe > 0.5 且勝等權 → 扣 0.2% 仍正 → 超過隨機對照最大值 → B 組）。
    參數鄰近：`pine/scripts/param_neighbors.py`（input.int/float 一次改一個 ±20%，用 run_all 重跑；已用於 2 個 pass_all）。
    待補：濾網/市況疊加（PLAN 第 4 節，用 Release 的交易紀錄事後篩選，每多一層門檻提高）、
@@ -66,6 +70,12 @@
    - 未查清：9865e287ab、f194c121ba、3ca413441a / e09d903846（見舊紀錄）；2ad3babb27（`x := if … else x := if …` 巢狀 if 運算式，一致率 0.27）。
 
 ## 紀錄
+
+### 2026-12-14（第 8 次自動執行，20:37– UTC）
+- 開工 `pine/LOCK` 不存在 → 寫入。完成 2b（見「下一步」2b）：驗證 run 49374952621 成功，1,842 通過（+25 淨增；新通過 30、失去 5）。
+- 30 個新通過的策略本機補跑全市場（2 行程，約 45 分鐘；本機只有 2 核，比 Actions 慢很多），併入 `bt_summary.csv` 後重跑分析：
+  基準與關卡數字幾乎不變（A 組 min Sharpe 中位 -0.34、真實減隨機中位 -0.049、pass_all 2）。新策略裡沒有任何一個過 A 組關卡
+  （最好的 13d3b7411e A 0.35/0.44、fb5ec8f4e3 每筆平均 +8.8% 但 A 0.28/0.69，屬長抱型，不勝等權）。
 
 ### 2026-12-14（第 7 次自動執行，19:37– UTC）
 - 開工 `pine/LOCK` 不存在 → 寫入。第 4 輪回測 run 49365187771 約 19:50 完成（1,816 ok、1 error 1a85d86574）。
