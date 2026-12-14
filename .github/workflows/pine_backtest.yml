@@ -1,0 +1,88 @@
+name: Pine backtest (sharded)
+
+# 只在 pine-panel 分支修改 pine/triggers/backtest.txt 時執行（或手動）。
+# 對 pine/results/verify_all.csv 中 status=pass 的策略跑全市場（panel 全部股票 × 全部日期），
+# 20 片 × 每片 2 個行程（單一行程峰值記憶體約 2.7GB）。
+# 每片的交易紀錄上傳到 Release pine-data（bt_trades_<k>.parquet），合併後的摘要上傳 bt_summary.csv。
+on:
+  push:
+    branches: [pine-panel]
+    paths: ["pine/triggers/backtest.txt"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pine-panel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pandas pyarrow pynescript==0.3.0
+      - name: Data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/panel
+          AID=$(gh api repos/${{ github.repository }}/releases/tags/pine-data --jq '.assets[]|select(.name=="panel.npz")|.id')
+          gh api -H "Accept: application/octet-stream" repos/${{ github.repository }}/releases/assets/$AID > /tmp/panel/panel.npz
+          python pine/scripts/extract_strategies.py
+      - name: Backtest
+        run: |
+          mkdir -p /tmp/out
+          NS=40
+          for k in 0 1; do
+            S=$(( ${{ matrix.shard }} * 2 + k ))
+            python pine/scripts/run_all.py --shard $S --nshard $NS --trades /tmp/out/bt_trades_${S}.parquet --summary /tmp/out/bt_summary_${S}.csv > /tmp/out/bt_log_${S}.txt 2>&1 &
+          done
+          wait
+          tail -n 20 /tmp/out/bt_log_*.txt
+          ls -la /tmp/out
+      - name: Upload trades
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in /tmp/out/bt_trades_*.parquet; do
+            [ -f "$f" ] && gh release upload pine-data "$f" -R ${{ github.repository }} --clobber
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bt-${{ matrix.shard }}
+          path: |
+            /tmp/out/bt_summary_*.csv
+            /tmp/out/bt_log_*.txt
+  merge:
+    needs: backtest
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/parts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas
+      - name: Merge and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import glob, pandas as pd
+          fs = sorted(glob.glob('/tmp/parts/**/bt_summary_*.csv', recursive=True))
+          d = pd.concat([pd.read_csv(f) for f in fs]).drop_duplicates('id').sort_values('id')
+          d.to_csv('/tmp/bt_summary.csv', index=False)
+          print(len(fs), 'parts', len(d), 'strategies'); print(d['status'].value_counts())
+          PY
+          tar czf /tmp/bt_logs.tgz -C /tmp/parts .
+          gh release upload pine-data /tmp/bt_summary.csv /tmp/bt_logs.tgz -R ${{ github.repository }} --clobber
