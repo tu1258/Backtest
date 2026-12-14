@@ -55,6 +55,20 @@ BROKER_KW = {"id", "direction", "qty", "limit", "stop", "oca_name", "oca_type", 
              "disable_alert", "from_entry", "qty_percent", "profit", "loss", "trail_price", "trail_points",
              "trail_offset", "immediately", "when"}
 
+# 顏色以數值表示（RGB<<8 | 透明度），讓策略邏輯中的顏色比較（tcolor == color.red）能運作（移植自 pine-panel-run2）
+TV_COLORS = {"aqua": 0x00BCD4, "black": 0x363A45, "blue": 0x2196F3, "fuchsia": 0xE040FB, "gray": 0x787B86,
+             "green": 0x4CAF50, "lime": 0x00E676, "maroon": 0x880E4F, "navy": 0x311B92, "olive": 0x808000,
+             "orange": 0xFF9800, "purple": 0x9C27B0, "red": 0xFF5252, "silver": 0xB2B5BE, "teal": 0x00897B,
+             "white": 0xFFFFFF, "yellow": 0xFFEB3B}
+
+
+def hex_color(v):
+    h = v[1:]
+    rgb = int(h[:6], 16)
+    t = round((255 - int(h[6:8], 16)) / 255 * 100) if len(h) == 8 else 0
+    return float(rgb * 256 + t)
+
+
 IGNORE_NS = {"plot", "plotshape", "plotchar", "plotarrow", "plotcandle", "plotbar", "bgcolor", "barcolor", "fill",
              "hline", "alertcondition", "alert", "label", "line", "box", "table", "linefill", "polyline", "chart",
              "color", "log", "runtime", "indicator", "library", "max_bars_back"}
@@ -447,6 +461,8 @@ class Compiler:
                 return repr(v)
             if v is None:
                 return "nan"
+            if getattr(e, "kind", None) == "#" and re.fullmatch(r"#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?", str(v)):
+                return repr(hex_color(v))
             return repr(v)
         if isinstance(e, A.Name):
             return self.name(e.id)
@@ -546,7 +562,7 @@ class Compiler:
             "strategy.direction.long": "'long'", "strategy.direction.short": "'short'", "strategy.direction.all": "'all'",
             "strategy.position_size": "S.position_size()", "strategy.position_avg_price": "S.position_avg_price()",
             "strategy.opentrades": "S.opentrades()", "strategy.closedtrades": "S.closedtrades()",
-            "strategy.netprofit": "S.netprofit()", "strategy.openprofit": "S.openprofit()",
+            "strategy.netprofit": "S.netprofit()", "strategy.grossprofit": "S.grossprofit()", "strategy.grossloss": "S.grossloss()", "strategy.openprofit": "S.openprofit()",
             "strategy.equity": "S.equity()", "strategy.initial_capital": "S.cap0",
             "strategy.wintrades": "S.nwin.astype(float)", "strategy.losstrades": "S.nloss.astype(float)",
             "strategy.eventrades": "(S.nclosed - S.nwin - S.nloss).astype(float)",
@@ -557,6 +573,8 @@ class Compiler:
         }
         if dn in ("timeframe.period", "timeframe.main_period"):
             return "'1D'" if self.ver >= 6 else "'D'"  # TV v6 起 timeframe.period 帶倍數
+        if head == "color" and dn.split(".")[-1] in TV_COLORS:
+            return repr(float(TV_COLORS[dn.split(".")[-1]] * 256))
         if dn in consts:
             if consts[dn] is None:
                 raise Unsupported(dn)
@@ -672,6 +690,15 @@ class Compiler:
             return self.strategy_call(parts, e, m)
         if head in ("array", "matrix", "map", "request", "ticker"):
             raise Unsupported(dn)
+        if dn in ("color.rgb", "color.new"):
+            sig = ["red", "green", "blue", "transp"] if dn == "color.rgb" else ["color", "transp"]
+            amap = self.args_map(e, sig, m, dn)
+            a = [f"num({self.expr(amap[k], m)})" if k in amap else "0.0" for k in sig]
+            if dn == "color.rgb":
+                return f"(np.round({a[0]}) * 16777216.0 + np.round({a[1]}) * 65536.0 + np.round({a[2]}) * 256.0 + np.round({a[3]}))"
+            return f"(np.floor({a[0]} / 256.0) * 256.0 + np.round({a[1]}))"
+        if dn in ("color.r", "color.g", "color.b", "color.t", "color.from_gradient"):
+            return "nan"
         if head in IGNORE_NS:
             return "None"
         if head == "str":
@@ -756,6 +783,8 @@ class Compiler:
             return f"S.ot_profit({args[0]})"
         if f.startswith("closedtrades.") and f.count(".") == 1 and args:
             return f"S.ct_get({f.split('.')[1]!r}, {args[0]})"
+        if f == "risk.allow_entry_in":
+            return f"S.set_allow({args[0]})"
         if f.startswith("risk."):
             raise Unsupported("strategy.risk")
         raise Unsupported(f"strategy.{f}")

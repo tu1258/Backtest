@@ -70,6 +70,9 @@ class Broker:
         self.nwin = np.zeros(N, np.int64)
         self.nloss = np.zeros(N, np.int64)
         self.profit = np.zeros(N)
+        self.gprof = np.zeros(N)
+        self.gloss = np.zeros(N)
+        self.allow = "all"  # strategy.risk.allow_entry_in
         self.ar = np.arange(N)
         self.notes = set()
         # 最近 K 筆已平倉交易（strategy.closedtrades.*），[:,0] 最新
@@ -125,6 +128,8 @@ class Broker:
                               size=d * qq, entry_time=self.rt.tms[self.lt[r, c]],
                               exit_time=np.full(len(r), self.rt.tms[t])))
         np.add.at(self.profit, r, pr)
+        np.add.at(self.gprof, r, np.where(pr > 0, pr, 0.0))
+        np.add.at(self.gloss, r, np.where(pr < 0, -pr, 0.0))
         np.add.at(self.nclosed, r, 1)
         np.add.at(self.nwin, r, (pr > 0).astype(np.int64))
         np.add.at(self.nloss, r, (pr < 0).astype(np.int64))
@@ -431,6 +436,15 @@ class Broker:
             return
         code = self.code(id)
         dr = _arr(direction, self.N)
+        if self.allow != "all":
+            ok = 1 if self.allow == "long" else -1
+            bad = m & (dr != ok)
+            if bad.any():
+                # TV：不允許方向的 entry 只會平掉現有部位，不會開新倉
+                self.close_all(bad & (self.d == ok))
+                m = m & ~bad
+                if not m.any():
+                    return
         blocked = (self.d == dr) & (self.n >= self.pyr)
         m = m & ~blocked
         o = self.pent.get(code)
@@ -630,6 +644,15 @@ class Broker:
 
     def netprofit(self):
         return self.profit.copy()
+
+    def grossprofit(self):
+        return self.gprof.copy()
+
+    def grossloss(self):
+        return self.gloss.copy()
+
+    def set_allow(self, v):
+        self.allow = str(v) if v in ("long", "short", "all") else "all"
 
     def openprofit_at(self, c):
         v = self.lot_valid()

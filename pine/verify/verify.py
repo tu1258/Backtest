@@ -150,10 +150,19 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "pine", "results", "verify_v0.csv"))
     ap.add_argument("--details", default=None)
     ap.add_argument("--py-timeout", type=int, default=240, help="Python 端單一策略秒數上限")
+    ap.add_argument("--ids", default="", help="逗號分隔的策略 id（或 @檔案，每行一個）；指定時忽略 --offset")
+    ap.add_argument("--grep", default="", help="只取原始碼符合此正規表示式的策略")
     a = ap.parse_args()
     P = load_panel()
     pool = stock_pool(P)
-    S = strategy_list()[a.offset:a.offset + a.n]
+    S = strategy_list()
+    if a.ids:
+        ids = open(a.ids[1:]).read().split() if a.ids.startswith("@") else a.ids.split(",")
+        ids = set(x.strip() for x in ids if x.strip())
+        S = [x for x in S if x["id"] in ids]
+    if a.grep:
+        S = [x for x in S if re.search(a.grep, x["code"])]
+    S = S[:a.n] if a.ids or a.grep else S[a.offset:a.offset + a.n]
     rows = []
     details = {}
     t00 = time.time()
