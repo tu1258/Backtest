@@ -4,7 +4,7 @@ import fs from 'fs';
 const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const [b0, b1] = [Number(process.argv[3]), Number(process.argv[4])];
 const s = job.series[0];
-const pt = new PineTS(s.bars);
+const pt = new PineTS(s.bars, s.tick, "D")  // 指定日線，timeframe.isdaily 等才會與 TV 一致;
 pt._syminfo = { ticker: s.tick, tickerid: s.tick, mintick: 0.01, pricescale: 100, minmove: 1, pointvalue: 1, timezone: 'UTC', type: 'stock', currency: 'USD', session: '24x7' };
 const res = await pt.run(job.code);
 if (process.env.WARN) console.error(JSON.stringify(res.warnings||[]).slice(0,1500));

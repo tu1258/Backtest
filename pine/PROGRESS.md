@@ -9,9 +9,19 @@
 這一步只是確認「轉換正確」，還沒有開始判斷哪個策略有 edge；接下來會擴充支援範圍，然後全市場回測＋統計控制。
 
 ## 需要使用者處理
-- （無）
+- **兩個工作階段同時在改 pine-panel**：第 2 次排程執行（13:38 UTC 起，已寫入 pine/LOCK）進行中時，另一個工作階段
+  （session_018iyyvy5RsSi7jot7hNmtK7）在 13:41、13:54 推了兩個 commit（strategy.order、closedtrades、移動停損路徑、sharded 驗證 workflow…），
+  內容和排程這一輪大量重疊，造成衝突。排程這一輪的成果沒有硬合併，另外推到分支 **`pine-panel-run2`** 保存。
+  若你正在對話中手動推進這個專案，請考慮暫停排程任務，或讓對話中的工作也遵守 pine/LOCK 並更新 PROGRESS.md，避免重工。
 
 ## 下一步（依序）
+0. [ ] 先看 Actions「Pine verify (sharded)」run 49302415186（commit a761c4a，全部 v5/v6 策略）的結果：Release `pine-data` 的
+   `verify_all.csv` / `verify_all_diffs.json`。注意該次執行**還沒有**下面的 PineTS 日線修正，timeframe 相關的策略會出現假的不一致；
+   確認後改 `pine/triggers/verify.txt` 重跑一次。
+0b. [ ] 從分支 `pine-panel-run2`（commit cfbc7d8）把 pine-panel 還沒有的部分移植過來（兩邊重疊的功能以 pine-panel 現有實作為準，逐項用 --ids 比對）：
+   顏色改成數值（`tcolor == color.red` 類比較；之前一律 None 會全錯）、`strategy.risk.allow_entry_in`、`strategy.grossprofit/grossloss`、
+   `strategy.opentrades.entry_time/profit`、`ta.pvt`/`ta.accdist`、`strategy.commission.*`/`strategy.oca.*`/`syminfo.basecurrency/minmove/pricescale` 常數、
+   verify.py 的 `--ids`/`--grep`/`--timeout`。該分支的驗證結果（`pine/results/verify_v1_*.csv`、`verified_pass.csv` 188 個）是用該分支的引擎跑的，僅供參考。
 1. [ ] 轉換器 v1：擴充支援並修不一致，目標 v5/v6 非多週期 2,463 個中 ≥ 1,000 個通過驗證。
    - 先跑 `python -m pine.verify.verify --n 300 --offset 100 --out pine/results/verify_v1_b.csv` 看更大樣本的失敗原因分佈，依頻率修。
    - 已知待做：`strategy.order`（46 個策略用到）、`array.*`（75）、`strategy.opentrades.entry_time`/`closedtrades.*`、
@@ -26,6 +36,15 @@
 4. [ ] 統計控制（PLAN 第 3 節）：A/B 股票分組、2006–2015 / 2016–2026、隨機對照組、成本 0.1%/0.2%。
 
 ## 紀錄
+
+### 2026-12-14（第 2 次自動執行，13:38–14:30 UTC；成果在分支 pine-panel-run2）
+- **重要修正（已放進 pine-panel）**：PineTS 要用 `new PineTS(bars, tick, "D")` 指定日線。原本 PineTS 認為不是日線，
+  `timeframe.isdaily`、`timeframe.period == 'D'` 等判斷與 TV 不同，造成假的不一致（例：f0ee1995a7 0% → 100%、8a3fcf52cc 15% → 100%）。
+- 在分支 pine-panel-run2 上獨立實作了 strategy.order、closedtrades.*、opentrades.entry_time/profit、allow_entry_in、顏色數值、ta.pvt/accdist、
+  pooc 收盤成交 exit、移動停損 K 線內路徑（與固定停損/限價同一路徑判斷）。用該分支引擎驗證：v0 的 100 個 80 通過（無退步）、
+  offset 100 起 150 個 108 通過（可比對者約 86%）、累計 188 個通過。
+- 推送時發現另一工作階段已在 pine-panel 推了重疊的實作（見「需要使用者處理」），因此未合併，只把 PineTS 日線修正放進來。
+- 觀察：pynescript 解析約 1 秒/策略；`time(tf, session)` 在 PineTS 日線上回傳 na，無法驗證 TV 行為，維持不支援。
 
 ### 2026-12-14（第 1 次自動執行）
 - 確認 Release `pine-data` 已由 `pine_data.yml` 產生：`panel.npz`（5,525 日 × 4,871 檔，2005-01-03 ～ 2026-12-14；最後一列全為 NaN，當天還沒收盤，程式會自動跳過）。

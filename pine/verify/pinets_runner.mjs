@@ -8,7 +8,7 @@ const out = {};
 for (const s of job.series) {
   const t0 = Date.now();
   try {
-    const pt = new PineTS(s.bars);
+    const pt = new PineTS(s.bars, s.tick, "D")  // 指定日線，timeframe.isdaily 等才會與 TV 一致;
     // 陣列資料沒有 syminfo；設成美股常見的 0.01 最小跳動，與 panel 引擎一致
     pt._syminfo = { ticker: s.tick, tickerid: s.tick, mintick: 0.01, pricescale: 100, minmove: 1, pointvalue: 1, timezone: 'UTC', type: 'stock', currency: 'USD', session: '24x7' };
     const res = await pt.run(job.code);
