@@ -20,6 +20,12 @@ verify/pinets_runner.mjs, pinets_plot.mjs  PineTS 執行 / 除錯用
 `if` 用遮罩 `M & cond` 實作（區塊內的 ta.* 只更新遮罩內的股票，與 Pine 語意一致）；
 每檔股票有自己的 bar 計數，`x[n]` 依各股自己的 bar 對齊（上市前、停牌日不算 bar）。
 
+## 驗證 vs 回測模式
+- `run(..., conservative=False)`（驗證）：同根停損停利依 K 線內路徑判斷；成交價與撮合用的 OHLC 放到 0.01 跳動格（PineTS/TV 行為）。
+- `run(..., conservative=True)`（回測預設）：同根先算停損；成交用原始（還原權值）價格，不放到跳動格（低價股的舊資料放格會失真）。
+- 全量驗證：修改 `pine/triggers/verify.txt` 並 push → `pine_verify.yml`（12 片 × 4 行程，約 20–30 分鐘），
+  合併結果 `verify_all.csv`、`verify_all_diffs.json` 上傳到 Release `pine-data`。
+
 ## 快速使用
 
 ```python

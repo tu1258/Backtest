@@ -1,6 +1,13 @@
 # 進度（最新的寫在最上面）
 
 ## 給使用者的摘要
+**2026-12-14（第 2 次自動執行）：轉換器 v1 完成（PLAN 階段 3）。**
+全部 2,463 個 Pine v5/v6（非多週期）策略都跑過 PineTS 逐筆驗證：**1,813 個通過（74%）**，超過目標 1,000 個。
+其餘：不一致 278、未支援 187（主要是陣列 57、盤中時段策略 39、語法解析失敗 47）、兩邊都沒交易 109、PineTS 自己出錯 56、Python 錯誤 20。
+這次修掉一個影響很大的錯誤（if/else 條件是常數時 else 分支的遮罩會壞掉），並讓移動停損、收盤成交、成交價跳動格等細節與 PineTS 一致。
+驗證已搬到 GitHub Actions 平行跑（12 台 × 4 行程，約 30 分鐘跑完全部）。
+下一步是 PLAN 階段 4：把這 1,813 個策略跑全市場（約 4,900 檔 × 2005–2026），再做統計控制。這一步仍然只是「轉換正確」，還沒有判斷 edge。
+
 **2026-12-14：轉換器 v0 完成（PLAN 階段 2）。**
 已經能把 TradingView 的 Pine v5/v6 策略自動轉成 Python，一次跑「全部約 4,900 檔美股 × 2005–2026 每天」，
 單一策略全市場約 8–30 秒。用 PineTS（獨立的 Pine 執行器）逐筆比對交易來驗證轉換是否正確：
@@ -9,41 +16,61 @@
 這一步只是確認「轉換正確」，還沒有開始判斷哪個策略有 edge；接下來會擴充支援範圍，然後全市場回測＋統計控制。
 
 ## 需要使用者處理
-- **兩個工作階段同時在改 pine-panel**：第 2 次排程執行（13:38 UTC 起，已寫入 pine/LOCK）進行中時，另一個工作階段
-  （session_018iyyvy5RsSi7jot7hNmtK7）在 13:41、13:54 推了兩個 commit（strategy.order、closedtrades、移動停損路徑、sharded 驗證 workflow…），
-  內容和排程這一輪大量重疊，造成衝突。排程這一輪的成果沒有硬合併，另外推到分支 **`pine-panel-run2`** 保存。
-  若你正在對話中手動推進這個專案，請考慮暫停排程任務，或讓對話中的工作也遵守 pine/LOCK 並更新 PROGRESS.md，避免重工。
+- **同一個排程任務的兩次執行同時在改 pine-panel**：本次執行（session_018iyyvy5…，12:37 UTC 起）還沒結束時，下一次排程執行
+  （session_018iyyvv33…，13:38 UTC 起）也開始了，並寫入 `pine/LOCK`。兩邊做了大量重疊的工作；後者把自己的成果放在分支 **`pine-panel-run2`**，
+  只把「PineTS 指定日線」修正合進 pine-panel，並已移除 LOCK。原因是單次執行時間（約 2 小時）超過排程間隔。
+  建議：把排程間隔拉長到 ≥ 3 小時，或在排程提示詞加上「開工先檢查 pine/LOCK（例如 3 小時內的 LOCK 就直接結束），開工時寫 LOCK、結束時刪除」。
 
 ## 下一步（依序）
-0. [ ] 先看 Actions「Pine verify (sharded)」run 49302415186（commit a761c4a，全部 v5/v6 策略）的結果：Release `pine-data` 的
-   `verify_all.csv` / `verify_all_diffs.json`。注意該次執行**還沒有**下面的 PineTS 日線修正，timeframe 相關的策略會出現假的不一致；
-   確認後改 `pine/triggers/verify.txt` 重跑一次。
-0b. [ ] 從分支 `pine-panel-run2`（commit cfbc7d8）把 pine-panel 還沒有的部分移植過來（兩邊重疊的功能以 pine-panel 現有實作為準，逐項用 --ids 比對）：
-   顏色改成數值（`tcolor == color.red` 類比較；之前一律 None 會全錯）、`strategy.risk.allow_entry_in`、`strategy.grossprofit/grossloss`、
-   `strategy.opentrades.entry_time/profit`、`ta.pvt`/`ta.accdist`、`strategy.commission.*`/`strategy.oca.*`/`syminfo.basecurrency/minmove/pricescale` 常數、
-   verify.py 的 `--ids`/`--grep`/`--timeout`。該分支的驗證結果（`pine/results/verify_v1_*.csv`、`verified_pass.csv` 188 個）是用該分支的引擎跑的，僅供參考。
-1. [ ] 轉換器 v1：擴充支援並修不一致，目標 v5/v6 非多週期 2,463 個中 ≥ 1,000 個通過驗證。
-   - 先跑 `python -m pine.verify.verify --n 300 --offset 100 --out pine/results/verify_v1_b.csv` 看更大樣本的失敗原因分佈，依頻率修。
-   - 已知待做：`strategy.order`（46 個策略用到）、`array.*`（75）、`strategy.opentrades.entry_time`/`closedtrades.*`、
-     `time(timeframe, session)`（日線上可當作 always true）、`str.split`、`syminfo.basecurrency`、`strategy.commission.*` 常數、`ta.pvt` 等量能指標、`while`、`ForIn`。
-   - 已知不一致（見下方「v0 驗證」）：多個 exit 同時掛在同一 entry 時的數量分配（TV 的 exit 數量保留/OCA reduce）、
-     「次跳動」超小停損與反手同根的處理、pyramiding 多 lot 時 strategy.close 的配對。
-   - 驗證速度：單一策略中位 6.6 秒；有一個策略 216 秒（for 迴圈很多），之後可對 verify 加逾時。
-2. [ ] 驗證可以分批：每次執行跑 200–300 個（約 30–40 分鐘），結果累積在 `pine/results/verify_*.csv`。
-3. [ ] 全市場回測腳本（PLAN 階段 4）：`pine/scripts/run_all.py` 對所有通過驗證的策略跑全 panel，
-   交易紀錄存 parquet 上傳 Release（不要 commit 大檔），每策略摘要寫 `pine/results/summary.csv`。
-   回測用 `conservative=True`（同根停損停利先算停損）；驗證用 TV 規則。
-4. [ ] 統計控制（PLAN 第 3 節）：A/B 股票分組、2006–2015 / 2016–2026、隨機對照組、成本 0.1%/0.2%。
+1. [x] 轉換器 v1：≥ 1,000 個通過驗證（實際 1,813 / 2,463）。結果：`pine/results/verify_all.csv`（每策略狀態）、`verify_all_diffs.json`。
+1b. [ ] 用目前程式碼（含 PineTS 日線修正 8973c46、v6 `timeframe.period`）改 `pine/triggers/verify.txt` 重跑全量驗證，更新 `verify_all.csv`。
+   上面 1,813 的數字是**沒有**日線修正的版本（timeframe 相關策略會有假的不一致，例 f0ee1995a7）。
+1c. [ ] 從分支 `pine-panel-run2`（commit cfbc7d8）移植 pine-panel 還沒有的部分（重疊功能以 pine-panel 現有實作為準，逐項比對）：
+   顏色改成數值（`tcolor == color.red` 類比較；目前一律 None 會錯）、`strategy.risk.allow_entry_in`、`strategy.grossprofit/grossloss`、
+   verify.py 的 `--ids`/`--grep`/`--timeout`。該分支的驗證結果僅供參考。
+2. [ ] 全市場回測腳本（PLAN 階段 4）：`pine/scripts/run_all.py` 對 `verify_all.csv` 中 status=pass 的策略跑全 panel
+   （`run(..., conservative=True)`，不放跳動格），交易紀錄存 parquet 上傳 Release（不要 commit 大檔），每策略摘要寫 `pine/results/summary.csv`。
+   - 建議做成 `pine_backtest.yml`（仿 `pine_verify.yml` 分片；單一策略全市場 8–30 秒，1,813 個 × 4 行程 × 12 片 ≈ 20–40 分鐘）。
+   - 摘要欄位先做：交易數、平均報酬（扣 0.1%/0.2%）、勝率、平均持有天數、A/B 股票組、2006–2015 / 2016–2026 分段。
+   - 注意：部分策略有 `qty` 為百分比/現金等，回測時一律以「每筆等權 1 單位」計報酬（用 px_in/px_out 與方向），w 為部分出場權重。
+3. [ ] 統計控制（PLAN 第 3 節）：A/B 股票分組、前後兩段、隨機對照組、成本 0.1%/0.2%。
+4. [ ] （可選，提高覆蓋）轉換器 v2：陣列（array.new_float/get/set/push/size，57 個策略）、`strategy.grossprofit`、`opentrades.entry_id`、
+   `math.random`、numpy 字串 dtype 錯誤（11 個 DTypePromotionError）、Timestamp 溢位（4）；不一致 278 個中 133 個一致率 < 50%，可依 diffs 分類修。
+   - 已知 PineTS 與 TV 不同、不必修：v5 的 `timeframe.period`（TV 是 "D"，PineTS 是 "1D"；本專案 v5 用 "D"、v6 用 "1D"）、
+     盤中時段 `time(tf, session)`（日線無意義，標為未支援）。
+   - 未查清：9865e287ab（exit id 與 entry id 同名 "Buy"，PineTS 少了部分交易）、f194c121ba（ta.pvt＋var 正規化，PineTS 交易起點晚很多）、
+     3ca413441a / e09d903846（PineTS 0 筆交易，可能是 PineTS 的問題）。
 
 ## 紀錄
 
-### 2026-12-14（第 2 次自動執行，13:38–14:30 UTC；成果在分支 pine-panel-run2）
+### 2026-12-14（第 2 次自動執行，12:37–14:40 UTC）
+- **重大錯誤修正**：`tb()` 對純量回傳 Python bool，產生的程式碼用 `M & ~c` 組 else 遮罩，`~True` = -2、`~False` = -1 → 遮罩變成整數陣列
+  （被當成索引），所有「條件是常數（例如 input 開關、字串比較）的 if/else」的 else 分支都算錯。改成回傳 `np.bool_`。例：d0f954b888 從 0.20 → 1.00。
+- 移動停損改成沿 K 線內路徑（開→較近極值→另一極值→收）逐段模擬，規則對齊 PineTS `walkTrail`：trail_offset 取整數 tick（截斷）、
+  profit/loss 往外取整、偏移 0 時一啟動就以啟動價成交、下單時收盤已達啟動價則立即啟動（peak=收盤）、trail_price 遠離收盤取格、
+  v5「價格腿優先」（limit/stop/trail_price 優先於 profit/loss/trail_points）、v6 取較近者；from_entry 沒有部位也沒有掛單時 exit 不建立。
+- `process_orders_on_close`：本根新掛的 exit 在收盤可成交時於收盤成交（8b8811b00f 0.51 → 1.00）。
+- 驗證模式（conservative=False）成交價與撮合用 OHLC 放到 0.01 跳動格（PineTS 行為；修掉 close == position_avg_price 這類邊界）；回測模式不放格。
+- 新功能：`strategy.order`（淨額、FIFO、不受 pyramiding 限制）、`strategy.closedtrades.*(i)`（保留每檔最近 8 筆）、
+  `opentrades.entry_time/profit`、`eventrades`、`ta.accdist/pvt/wad/nvi/pvi/iii/wvad`、`ta.percentile_linear_interpolation/nearest_rank`、
+  `syminfo.minmove/pricescale`、`strategy.commission.*`/`strategy.oca.*` 常數、向量版 `timestamp()`。
+- verify.py：每 10 個策略寫一次 CSV、Python 端逾時（240 秒）、PineTS 逾時 120 秒。
+- 新增 `.github/workflows/pine_verify.yml`（修改 `pine/triggers/verify.txt` 觸發；12 片 × 4 行程）＋ `pine/scripts/merge_verify.py`，
+  結果上傳 Release `pine-data`（`verify_all.csv`、`verify_all_diffs.json`），也 commit 到 `pine/results/`。
+  注意：本機沙盒抓不到 Actions artifact（blob 網域被擋），所以由 workflow 上傳到 Release 再用 REST 下載。
+- **全量驗證（Actions run 49302415186）**：2,463 個 → pass 1,813、fail 278、unsupported 187、no_trades 109、pinets_error 56、py_error 20。
+  通過的策略交易數中位 572（5 檔 × 20 年）。fail 的一致率分佈：<50% 133、50–80% 67、80–90% 41、90–95% 37。
+  （此次 run 的程式碼還沒有 v6 `timeframe.period = "1D"` 的修改，影響極小。）
+- `pine/results/verify_v1_b.csv`：本機舊碼對 offset 100–370 的部分結果（修正前），僅供對照。
+
+
+### 2026-12-14（另一個同時執行的排程，13:38–14:30 UTC；成果在分支 pine-panel-run2）
 - **重要修正（已放進 pine-panel）**：PineTS 要用 `new PineTS(bars, tick, "D")` 指定日線。原本 PineTS 認為不是日線，
   `timeframe.isdaily`、`timeframe.period == 'D'` 等判斷與 TV 不同，造成假的不一致（例：f0ee1995a7 0% → 100%、8a3fcf52cc 15% → 100%）。
 - 在分支 pine-panel-run2 上獨立實作了 strategy.order、closedtrades.*、opentrades.entry_time/profit、allow_entry_in、顏色數值、ta.pvt/accdist、
   pooc 收盤成交 exit、移動停損 K 線內路徑（與固定停損/限價同一路徑判斷）。用該分支引擎驗證：v0 的 100 個 80 通過（無退步）、
   offset 100 起 150 個 108 通過（可比對者約 86%）、累計 188 個通過。
-- 推送時發現另一工作階段已在 pine-panel 推了重疊的實作（見「需要使用者處理」），因此未合併，只把 PineTS 日線修正放進來。
+- 推送時發現本次（12:37 起）執行已在 pine-panel 推了重疊的實作（見「需要使用者處理」），因此未合併，只把 PineTS 日線修正放進來。
 - 觀察：pynescript 解析約 1 秒/策略；`time(tf, session)` 在 PineTS 日線上回傳 na，無法驗證 TV 行為，維持不支援。
 
 ### 2026-12-14（第 1 次自動執行）

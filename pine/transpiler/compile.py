@@ -555,6 +555,8 @@ class Compiler:
             "ta.vwap": "B['hlc3']", "ta.accdist": "B['ta_accdist']", "ta.iii": "B['ta_iii']", "ta.nvi": "B['ta_nvi']",
             "ta.pvi": "B['ta_pvi']", "ta.pvt": "B['ta_pvt']", "ta.wad": "B['ta_wad']", "ta.wvad": "B['ta_wvad']",
         }
+        if dn in ("timeframe.period", "timeframe.main_period"):
+            return "'1D'" if self.ver >= 6 else "'D'"  # TV v6 起 timeframe.period 帶倍數
         if dn in consts:
             if consts[dn] is None:
                 raise Unsupported(dn)
