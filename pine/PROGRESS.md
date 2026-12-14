@@ -23,7 +23,8 @@
 
 ## 下一步（依序）
 1. [x] 轉換器 v1：≥ 1,000 個通過驗證（實際 1,813 / 2,463）。結果：`pine/results/verify_all.csv`（每策略狀態）、`verify_all_diffs.json`。
-1b. [ ] 用目前程式碼（含 PineTS 日線修正 8973c46、v6 `timeframe.period`）改 `pine/triggers/verify.txt` 重跑全量驗證，更新 `verify_all.csv`。
+1b. [ ] 已於 14:4x UTC 觸發重跑（含 PineTS 日線修正 8973c46、v6 `timeframe.period`）：下次先用 REST 從 Release `pine-data` 下載新的
+   `verify_all.csv`/`verify_all_diffs.json`（看 Actions「Pine verify (sharded)」最新一次 run 是否成功），覆蓋 `pine/results/` 並更新數字。
    上面 1,813 的數字是**沒有**日線修正的版本（timeframe 相關策略會有假的不一致，例 f0ee1995a7）。
 1c. [ ] 從分支 `pine-panel-run2`（commit cfbc7d8）移植 pine-panel 還沒有的部分（重疊功能以 pine-panel 現有實作為準，逐項比對）：
    顏色改成數值（`tcolor == color.red` 類比較；目前一律 None 會錯）、`strategy.risk.allow_entry_in`、`strategy.grossprofit/grossloss`、
