@@ -75,6 +75,7 @@ class Broker:
         self.allow = "all"  # strategy.risk.allow_entry_in
         self.ar = np.arange(N)
         self.notes = set()
+        self.no_tp = np.zeros(N, bool)
         # 最近 K 筆已平倉交易（strategy.closedtrades.*），[:,0] 最新
         self.CK = 8
         self.ct = {k: np.full((N, self.CK), nan) for k in
@@ -224,6 +225,9 @@ class Broker:
 
     # ------------------------------------------------ 每根 K 線開始：撮合
     def process_bar(self, t, O, H, L, C, valid):
+        # 保守模式：本根由「盤中」限價單進場（不是開盤成交）的股票，本根不算停利（限價出場）——
+        # 日線看不出先碰低點進場、再碰高點停利的先後；停損仍照算（保守）。
+        self.no_tp = np.zeros(self.N, bool)
         self._market(t, O, valid)
         for code, o in self.pent.items():
             a = o["act"] & valid
@@ -239,6 +243,8 @@ class Broker:
             hit2 = l_ & np.where(buy, L <= lim, H >= lim)
             px = np.where(hit2, np.where(buy, np.minimum(O, lim), np.maximum(O, lim)), px)
             f = hit | hit2
+            if self.cons:
+                self.no_tp |= hit2 & np.where(buy, lim < O, lim > O)
             if f.any():
                 self._fill(o, f, px, code, t)
                 o["act"][f] = False
@@ -314,6 +320,8 @@ class Broker:
     def _exit_fixed(self, e, key, a, t, O, H, L, C, stop, lim, lng):
         s_hit = a & np.where(lng, L <= stop, H >= stop)
         l_hit = a & np.where(lng, H >= lim, L <= lim)
+        if self.cons:
+            l_hit &= ~self.no_tp | np.where(lng, O >= lim, O <= lim)
         s_px = np.where(lng, np.minimum(O, stop), np.maximum(O, stop))
         l_px = np.where(lng, np.maximum(O, lim), np.minimum(O, lim))
         both = s_hit & l_hit
@@ -333,6 +341,8 @@ class Broker:
     def _exit_trail(self, e, key, a, t, O, H, L, C, stop, lim, epx, d):
         """含移動停損的 exit：沿 K 線內路徑（TV 假設：開→較近的極值→另一極值→收）逐段模擬。
         轉到「多方座標」y = d·價格：停損在下、限價在上、移動停損 = 最佳 y − 偏移。"""
+        if self.cons:
+            return self._exit_trail_cons(e, key, a, t, O, H, L, C, stop, lim, epx, d)
         tick = self.tick
         y = lambda p: d * p
         yO, yH, yL, yC = y(O), np.where(d > 0, H, -L), np.where(d > 0, L, -H), y(C)  # yH = 有利極值
@@ -392,6 +402,45 @@ class Broker:
         if f.any():
             self._fill_exit(e, key, f, out, t)
 
+    def _exit_trail_cons(self, e, key, a, t, O, H, L, C, stop, lim, epx, d):
+        """保守版移動停損（回測用）：日線看不到 K 線內先後，所以本根用「前一根為止」的移動停損價判斷，
+        本根的有利極值只在判斷完之後才更新最佳價（下一根起生效）。同根停損與限價都碰到 → 先算停損。
+        否則 O→L→H→C 路徑會讓極小的 trail_offset 在高點附近出場（每天都賺到 K 線的大半段，假 edge）。"""
+        tick = self.tick
+        yO = d * O
+        yF = np.where(d > 0, H, -L)  # 有利極值
+        yA = np.where(d > 0, L, -H)  # 不利極值
+        ys = d * stop
+        yl = d * lim
+        off = e["toff"] * tick
+        yact = d * self._arm_price(e, epx, d)
+        armed = e["armed"].copy()
+        best = d * e["best"]
+        lvl = np.fmax(ys, np.where(armed, best - off, nan))
+        out = np.full(self.N, nan)
+        g = a & (yO <= lvl)
+        out = np.where(g, O, out)
+        done = ~a | g
+        g = ~done & (yA <= lvl)
+        out = np.where(g, d * np.minimum(lvl, yO), out)
+        done |= g
+        g = ~done & (yO >= yl)
+        out = np.where(g, O, out)
+        done |= g
+        g = ~done & (yF >= yl) & ~self.no_tp
+        out = np.where(g, d * yl, out)
+        done |= g
+        # 判斷完才更新：啟動與最佳價（偏移 0 的「一啟動就成交」也延到下一根，以下一根的價格判斷）
+        arm = ~done & ~armed & (yF >= yact)
+        best = np.where(arm, np.fmax(yact, yO), best)
+        armed |= arm
+        best = np.where(~done & armed, np.fmax(best, yF), best)
+        f = a & ~np.isnan(out)
+        e["armed"] = np.where(a, armed, e["armed"])
+        e["best"] = np.where(a & armed, d * best, e["best"])
+        if f.any():
+            self._fill_exit(e, key, f, out, t)
+
     def _cleanup(self):
         for (_, key), e in self.exits.items():
             has = self.lots_of(key).any(1)
@@ -423,6 +472,7 @@ class Broker:
                     self._fill(o, f, C, code, t)
                     o["act"][f] = False
             # 收盤成交模式：本根新掛（或更新）的 exit 若在收盤價已可成交，也在收盤成交
+            self.no_tp = np.zeros(self.N, bool)
             self._exits(t, C, C, C, C, valid)
             self._cleanup()
 

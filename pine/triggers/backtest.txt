@@ -1,1 +1,1 @@
-backtest run 2 (with portfolio + random control) 2026-12-14T15:01:19Z
+backtest run 3 (conservative trailing stop / no same-bar TP after intrabar limit entry) 2026-12-14T16:51:58Z
