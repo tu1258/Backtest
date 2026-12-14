@@ -27,12 +27,17 @@
 1c. [x] 已從 `pine-panel-run2` 移植：顏色改數值、`strategy.risk.allow_entry_in`、`strategy.grossprofit/grossloss`、verify.py `--ids`/`--grep`。
    （本機小測：原本 20 個「顏色比較」失敗策略 → 13 個通過；25 個已通過的顏色策略維持 25/25；31 個 allow_entry_in/gross 策略 → 11 個通過。）
    這些修改**還沒跑全量驗證**；新通過的策略之後要補跑全市場回測（見 2b）。
-2. [ ] 全市場回測（PLAN 階段 4）：**已觸發 Actions run 49316194019**（`pine_backtest.yml`，20 片 × 2 行程，15:00 UTC 開始，
-   15:41 時 20 片中 12 片已完成，預計 16:00 前完成）。下次執行：
-   - 確認 run 成功；從 Release `pine-data` 用 REST 下載 `bt_summary.csv`（交易紀錄在 `bt_trades_<0..39>.parquet`，大檔不要下載到 repo）。
-   - `python pine/scripts/analyze_summary.py <bt_summary.csv>` → 產生 `pine/results/stage4_overview.md`、`selection_top200.csv`；
-     把 `bt_summary.csv` 也 commit 到 `pine/results/`（應 < 5MB）。檢查 error/timeout 數量與原因。
-   - 若成功，在「給使用者的摘要」寫階段 4 摘要（含：真實策略 vs 隨機對照、通過各關卡的數量）。
+2. [ ] 全市場回測（PLAN 階段 4）：第一輪 run 49316194019 成功（1,816 ok、1 error），但發現移動停損假象（見紀錄），
+   修正後**已觸發第二輪 Actions run 49340325817**（約 1 小時）。下次執行：
+   - 確認 run 成功；用 REST 下載 Release `pine-data` 的 `bt_summary.csv`（交易紀錄 `bt_trades_<0..39>.parquet` 不要下載到 repo）。
+   - 需要 `/tmp/panel/panel.npz`（REST 下載約 3 秒）與 `pip install pynescript pyarrow`。
+   - `python pine/scripts/analyze_summary.py <bt_summary.csv>` → `pine/results/stage4_overview.md`、`selection_top200.csv`；
+     `bt_summary.csv` 也 commit 到 `pine/results/`（約 1.8MB）。
+   - **逐一檢查前 20 名有沒有其他假象**（平均持有 < 1 天、Sharpe > 3 都可疑）；確認後才在「給使用者的摘要」寫階段 4 摘要。
+   - 已知單一錯誤：1a85d86574（VWAP 偏差帶，IndexError: index 0 is out of bounds）。
+2a. [ ] **收盤成交（process_orders_on_close=true）敏感度**：這類策略用當根收盤算訊號又在同一個收盤成交（實務上要在收盤前幾分鐘下 MOC，
+   有輕微前視＋買賣價差反彈）。對 pooc 策略另跑一版「改成下一根開盤成交」，報告兩者差異。第一輪第 10 名 f2e49633df
+   （只做空 IBS 均值回歸，pooc，A 2.25/1.28、B 2.26/1.02、隨機 -0.36/-0.80）就是這類，且做空未計借券費，要特別檢查。
 2b. [ ] 觸發一次全量驗證（改 `pine/triggers/verify.txt`），把新通過的策略（相對 1,817）用 `run_all.py --ids` 補跑回測（可在本機或再觸發 workflow）。
 3. [ ] 統計控制（PLAN 第 3 節）：`analyze_summary.py` 已實作第一版（A 組兩段 Sharpe > 0.5 且勝等權 → 扣 0.2% 仍正 → 超過隨機對照最大值 → B 組）。
    待補：參數鄰近不翻盤（input 參數 ±20%）、濾網/市況疊加（PLAN 第 4 節，用 Release 的交易紀錄事後篩選，每多一層門檻提高）、
@@ -43,6 +48,23 @@
    - 未查清：9865e287ab、f194c121ba、3ca413441a / e09d903846（見舊紀錄）；2ad3babb27（`x := if … else x := if …` 巢狀 if 運算式，一致率 0.27）。
 
 ## 紀錄
+
+### 2026-12-14（第 4 次自動執行，16:37– UTC）
+- 開工 `pine/LOCK` 不存在 → 寫入。第一輪全市場回測 run 49316194019 成功：1,817 個策略，1,816 ok、1 error，單策略中位 36 秒。
+- 跑 `analyze_summary.py`：通過 A 組關卡 48 → 扣成本 47 → 超過運氣上限 9 → B 組 9。**但前 9 名都是假象**：
+  Sharpe 2.5–12.7、平均持有 0.1–7 天、多半是 `trail_points/trail_offset`（單位是 tick，作者常誤當價格寫 atr*2 → 實際偏移只有幾分錢）。
+  舊引擎保守模式用 O→L→H→C 路徑：同一根先上到高點把最佳價推高，再以極小偏移在高點附近出場 → 每筆都吃到 K 線大半段。
+- **修正（broker.py，只影響回測用的 conservative=True；驗證模式不變）**：
+  - `_exit_trail_cons`：本根用「前一根為止」的移動停損價判斷（開盤跳空 → 不利極值碰停損 → 開盤/有利極值碰限價），判斷完才用本根有利極值更新最佳價與啟動；
+    偏移 0 的「一啟動就成交」也延到下一根。
+  - 本根由盤中限價單進場（成交價不是開盤價）的股票，本根不算停利（看不出先低後高）；停損照算。收盤成交模式的收盤 exit 不受影響。
+  - 本機重跑原前 11 名：前 9 名全部變成負 Sharpe 且與隨機版相當（例 c2b991c8fc：12.74/16.97 → -2.05/-2.49）；
+    f2e49633df（無移動停損）不變 2.25/1.28；另 3 個無移動停損策略結果完全不變（確認沒有副作用）。
+- 第一輪結果保留為 `pine/results/bt_summary_run1.csv`、`stage4_overview_run1.md`（加註無效）、`selection_top200_run1.csv`。
+- 第一輪其餘觀察（大致可信，待第二輪確認）：真實策略 A 組 min(前,後) Sharpe 中位 -0.49，隨機版中位 -0.33；
+  真實減自己的隨機版中位 -0.13、只有 25% 勝過自己的隨機版 → 絕大多數公開策略不如同頻率隨機進出。
+  基準 Sharpe：A 組等權持有 0.46/0.62、QQQ 0.62/0.84。
+- 觸發第二輪 run 49340325817。
 
 ### 2026-12-14（第 3 次自動執行，14:37–15:50 UTC）
 - 開工檢查 `pine/LOCK`（不存在）→ 寫入 LOCK。上一個「需要使用者處理」的同時執行問題：排程提示詞已加上 LOCK 檢查，之後應不會再重疊。
