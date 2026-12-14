@@ -1,0 +1,41 @@
+name: Pine data panel
+
+# 只在 pine-panel 分支修改 pine/triggers/data.txt 時執行（或手動）。
+on:
+  push:
+    branches: [pine-panel]
+    paths: ["pine/triggers/data.txt"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pine-panel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas numpy pyarrow yfinance
+      - name: Download history
+        env:
+          TICKERS: data/stock_ticker.csv
+          HIST_DIR: /tmp/history
+        run: python pine/scripts/fetch_history.py
+      - name: Build panel
+        env:
+          HIST_DIR: /tmp/history
+          PANEL_DIR: /tmp/panel
+        run: python pine/scripts/build_panel.py
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view pine-data -R ${{ github.repository }} >/dev/null 2>&1 || \
+            gh release create pine-data -R ${{ github.repository }} --target pine-panel -t "Pine backtest data" -n "panel.npz：日線寬表，由 pine_data.yml 自動產生"
+          gh release upload pine-data /tmp/panel/panel.npz /tmp/history/failed.csv -R ${{ github.repository }} --clobber
