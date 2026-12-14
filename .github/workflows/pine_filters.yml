@@ -15,7 +15,7 @@ permissions:
 jobs:
   overlay:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +40,7 @@ jobs:
       - name: Overlay
         run: |
           ARGS=""; grep -q u10 pine/triggers/filters.txt && ARGS="--univ 10"
+          grep -q pairs pine/triggers/filters.txt && ARGS="$ARGS --pairs"
           for k in 0 1; do
             S=$(( ${{ matrix.shard }} * 2 + k ))
             python pine/scripts/filter_overlay.py --trades /tmp/fo/bt_trades_${S}.parquet --out /tmp/fo/fo_${S}.csv $ARGS > /tmp/fo/fo_log_${S}.txt 2>&1 &
@@ -79,6 +80,7 @@ jobs:
           print(len(fs), 'parts', d['id'].nunique(), 'strategies', len(d), 'rows')
           PY
           SUF=""; grep -q u10 pine/triggers/filters.txt && SUF="_u10"
+          grep -q pairs pine/triggers/filters.txt && SUF="${SUF}_pairs"
           mv /tmp/filter_overlay.csv /tmp/filter_overlay${SUF}.csv
           gzip -k /tmp/filter_overlay${SUF}.csv
           tar czf /tmp/fo_logs${SUF}.tgz -C /tmp/parts .

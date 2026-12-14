@@ -199,6 +199,7 @@ def main():
     ap.add_argument("--panel", default="/tmp/panel/panel.npz")
     ap.add_argument("--ids", default="")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--pairs", action="store_true", help="另加兩層濾網：個股濾網 × 市況/時間濾網（名稱 'a&b'）")
     ap.add_argument("--univ", type=int, default=25, choices=(25, 10), help="股票池：20 日平均成交額 ≥ 2,500 萬（25）或 ≥ 1,000 萬（10）")
     a = ap.parse_args()
     import pyarrow.parquet as pq
@@ -223,6 +224,8 @@ def main():
     if a.limit:
         ids = ids[: a.limit]
     fnames = ["none"] + list(sf) + list(mf)
+    if a.pairs:
+        fnames += [f"{x}&{y}" for x in sf for y in mf]
     rows = []
     for j, sid in enumerate(ids):
         ts = time.time()
@@ -249,13 +252,16 @@ def main():
                 xsig = np.maximum(x["t_in"].astype(np.int64) - 1, 0)
                 t, k, r, nb, w = expand(x, P, 0.001)
                 ti_in = x["t_in"].astype(np.int64)
+                tm = {f: v[xsig, xs] for f, v in sf.items()}
+                tm.update({f: v[xsig] for f, v in mf.items()})
                 for f in fnames:
                     if f == "none":
                         fm = np.ones(len(xs), bool)
-                    elif f in sf:
-                        fm = sf[f][xsig, xs]
+                    elif "&" in f:
+                        f1, f2 = f.split("&")
+                        fm = tm[f1] & tm[f2]
                     else:
-                        fm = mf[f][xsig]
+                        fm = tm[f]
                     st = port_stats(t, r, nb, w, fm[k], T, segs, costs=(0.001,) if tag else (0.001, 0.002),
                                     slots=not tag)
                     pre = tag + gname + "_"

@@ -93,9 +93,15 @@ def main():
     L.append("")
     L.append("| 濾網 | 組合數 | dA 中位 | dRT 中位 | edge 中位 | 變好比例 | 過 A | 過運氣 | 過 B |")
     L.append("|---|---|---|---|---|---|---|---|---|")
-    for _, r in eff.iterrows():
+    for _, r in eff[~eff["filter"].str.contains("&")].iterrows():
         L.append(f"| {r['filter']} | {r['n']} | {r['dA_med']:+.2f} | {r['dRT_med']:+.2f} | {r['edge_med']:+.2f} | "
                  f"{r['better']:.0%} | {int(r['pass_A'])} | {int(r['pass_luck'])} | {int(r['pass_B'])} |")
+    pe = eff[eff["filter"].str.contains("&")]
+    if len(pe):
+        L.append("")
+        L.append(f"兩層濾網（個股 × 市況/時間）{len(pe)} 種：edge 中位數最高的 5 種 " + "、".join(
+            f"{r['filter']} {r['edge_med']:+.2f}" for _, r in pe.sort_values("edge_med", ascending=False).head(5).iterrows())
+            + f"；edge 中位數 > 0 的比例 {(pe['edge_med'] > 0).mean():.0%}")
     L.append("")
     L.append("## 過運氣上限的組合（依 A min 排序，前 40）")
     L.append("")
