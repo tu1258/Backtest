@@ -1,1 +1,1 @@
-backtest run 1 (verify run 49309575035, 1817 pass) 2026-12-14T14:59:29Z
+backtest run 2 (with portfolio + random control) 2026-12-14T15:01:19Z

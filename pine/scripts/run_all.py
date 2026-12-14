@@ -16,6 +16,8 @@
   （做空不計借券費；放空要付股息，所以也用含息報酬）。成本：單邊 c → 淨報酬 r - 2c。部分出場以 w 加權。
 股票池（以進場前一天的資料判斷，避免偷看）：C ≥ 5、20 日平均成交額 ≥ 2,500 萬（另記 ≥ 1,000 萬）、已上市 ≥ 252 根。
   注意：C 是分割調整後價格，早年「之後大量分割的股票」調整價會偏低而被排除（輕微的未來資訊；對做多策略偏保守）。
+組合：每組（A/B）把股票池內交易做成等權日報酬組合（portfolio.py），報 Sharpe/CAGR/MDD（成本 0.1%，另 0.2% 的 Sharpe）。
+隨機對照：每個策略各產生一個同進場日/持有天數/方向、但股票隨機（R）或日期在同年內隨機（RT）的對照組合（random_control.py）。
 股票分組：md5(代號) 的第一個位元組為偶數 → A（探索），奇數 → B（保留）。
 時間分段：以進場日 2006-01-01～2015-12-31 為 P1、2016-01-01 以後為 P2（2005 年當暖機，不計入分段）。
 """
@@ -35,6 +37,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 from pine.transpiler.compile import transpile  # noqa: E402
 from pine.engine.run import run, load_panel  # noqa: E402
+from pine.scripts.portfolio import daily_portfolio, perf  # noqa: E402
+from pine.scripts.random_control import random_trades  # noqa: E402
 
 
 class Timeout(Exception):
@@ -116,6 +120,39 @@ def summarize(tr, P, U25, U10, grp, p1, p2):
     return out
 
 
+def portfolio_stats(tr, P, U25, grp, p1, p2, seed):
+    """等權組合日報酬的 Sharpe/CAGR/MDD（A、B 股票組 × 前後段），以及同分布的隨機對照（換股票 / 換日期）。"""
+    T = P["C"].shape[0]
+    ok = np.isfinite(tr["px_in"]) & np.isfinite(tr["px_out"]) & (tr["px_in"] > 0) & (tr["px_out"] > 0)
+    sig = np.maximum(tr["t_in"] - 1, 0)
+    base = ok & U25[sig, tr["s"]]
+    g = grp[tr["s"]]
+    rng = np.random.default_rng(seed)
+    out = {}
+    segs = (("1", p1[0], p1[1]), ("2", p2, T - 1))
+    for gname, gv in (("A", 0), ("B", 1)):
+        m = base & (g == gv)
+        sub = {k: v[m] for k, v in tr.items()}
+        ret, den = daily_portfolio(sub, P, cost=0.001)
+        ret2, _ = daily_portfolio(sub, P, cost=0.002)
+        for sn, a, b in segs:
+            pf = perf(ret, a, b)
+            out[f"{gname}_sh{sn}"] = pf["sharpe"]
+            out[f"{gname}_cagr{sn}"] = pf["cagr"]
+            out[f"{gname}_mdd{sn}"] = pf["mdd"]
+            out[f"{gname}_sh{sn}_c20"] = perf(ret2, a, b)["sharpe"]
+            out[f"{gname}_expo{sn}"] = float((den[a:b] > 0).mean())
+        Ug = U25 & (grp == gv)[None, :]
+        for tag, st in (("R", False), ("RT", True)):
+            if gname == "B" and st:
+                continue
+            rt = random_trades(sub, P, Ug, rng, shuffle_time=st)
+            rr, _ = daily_portfolio(rt, P, cost=0.001)
+            for sn, a, b in segs:
+                out[f"{tag}{gname}_sh{sn}"] = perf(rr, a, b)["sharpe"]
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--verify", default=os.path.join(ROOT, "pine/results/verify_all.csv"))
@@ -163,6 +200,7 @@ def main():
             signal.alarm(0)
             row["open_lots"] = info["open_lots"]
             row.update(summarize(tr, P, U25, U10, grp, p1, p2))
+            row.update(portfolio_stats(tr, P, U25, grp, p1, p2, int(sid, 16) % (2 ** 31)))
             if a.trades and len(tr["s"]):
                 keep = U10[np.maximum(tr["t_in"] - 1, 0), tr["s"]]  # 只存股票池（≥1,000 萬）內的交易，縮小檔案
                 tk = {k: v[keep] for k, v in tr.items()}
