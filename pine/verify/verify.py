@@ -1,0 +1,189 @@
+"""轉換器驗證：同一段 Pine 程式，panel 引擎 vs PineTS，逐筆比對交易。
+
+用法：python -m pine.verify.verify --n 100 [--offset 0] [--out pine/results/verify_v0.csv]
+策略順序：v5/v6、非多週期，依 id 排序後用固定種子洗牌（每次一樣）。
+每個策略用 5 檔股票（依策略 id 固定抽樣，從 2005 起資料完整的股票）。
+比對：每筆交易的 (進場 bar, 出場 bar, 方向) 相同且進出場價誤差 ≤ max(0.011, 0.01%) 才算一致。
+"""
+import argparse
+import collections
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT)
+from pine.transpiler.compile import transpile  # noqa: E402
+from pine.engine.run import run, load_panel  # noqa: E402
+from pine.engine.runtime import Unsupported  # noqa: E402
+
+VDIR = os.path.join(ROOT, "pine", "verify")
+
+
+def strategy_list(path="/tmp/pine/strats.json"):
+    s = [x for x in json.load(open(path)) if x["ver"] in ("5", "6") and not x["mtf"]]
+    s.sort(key=lambda x: x["id"])
+    rng = np.random.default_rng(12345)
+    rng.shuffle(s)
+    return s
+
+
+def stock_pool(P):
+    C = P["C"]
+    v = ~np.isnan(C)
+    full = v[0] & (v.sum(0) >= 0.99 * (len(C) - 1))
+    med = np.nanmedian(C, 0)
+    dv = np.nanmedian(C * P["V"], 0)
+    return np.where(full & (med > 5) & (dv > 2e7))[0]
+
+
+def pick(pool, sid, k=5):
+    h = int(hashlib.md5(sid.encode()).hexdigest()[:8], 16)
+    rng = np.random.default_rng(h)
+    return np.sort(rng.choice(pool, k, replace=False))
+
+
+def run_pinets(code, P, cols, timeout=300):
+    dates = P["dates"].astype("datetime64[ms]").astype(np.int64)
+    series = []
+    for c in cols:
+        v = ~np.isnan(P["C"][:, c])
+        idx = np.where(v)[0]
+        bars = [dict(open=float(P["O"][i, c]), high=float(P["H"][i, c]), low=float(P["L"][i, c]),
+                     close=float(P["C"][i, c]), volume=float(np.nan_to_num(P["V"][i, c])), openTime=int(dates[i]))
+                for i in idx]
+        series.append(dict(tick=str(P["tick"][c]), bars=bars))
+    with tempfile.TemporaryDirectory() as d:
+        jp, op = os.path.join(d, "job.json"), os.path.join(d, "out.json")
+        json.dump(dict(code=code, series=series), open(jp, "w"))
+        try:
+            r = subprocess.run(["node", "pinets_runner.mjs", jp, op], cwd=VDIR, capture_output=True, text=True,
+                               timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, "pinets timeout"
+        if not os.path.exists(op):
+            return None, "pinets crash: " + (r.stderr or "")[-200:]
+        return json.load(open(op)), None
+
+
+def compare(trp, out, P, cols, ptol=1e-4):
+    tot_match = tot_max = n_py = n_ts = 0
+    diffs = []
+    for j, c in enumerate(cols):
+        tk = str(P["tick"][c])
+        o = out.get(tk)
+        if not o or not o.get("ok"):
+            return None, "pinets error: " + (o or {}).get("err", "missing")[:150]
+        v = ~np.isnan(P["C"][:, c])
+        bmap = np.cumsum(v) - 1
+        sel = trp["s"] == j
+        mine = sorted(zip(bmap[trp["t_in"][sel]].tolist(), bmap[trp["t_out"][sel]].tolist(),
+                          trp["dir"][sel].tolist(), trp["px_in"][sel].tolist(), trp["px_out"][sel].tolist()))
+        theirs = sorted((int(a), int(b), int(d), float(e), float(f)) for a, b, d, e, f, _ in o["trades"])
+        pool = collections.defaultdict(list)
+        for t in theirs:
+            pool[t[:3]].append(t)
+        m = 0
+        for t in mine:
+            cand = pool.get(t[:3])
+            if cand:
+                for k, u in enumerate(cand):
+                    if abs(u[3] - t[3]) <= max(0.011, ptol * abs(t[3])) and abs(u[4] - t[4]) <= max(0.011, ptol * abs(t[4])):
+                        m += 1
+                        cand.pop(k)
+                        break
+        tot_match += m
+        tot_max += max(len(mine), len(theirs))
+        n_py += len(mine)
+        n_ts += len(theirs)
+        if m < max(len(mine), len(theirs)) and len(diffs) < 3:
+            sm = set((a, b, d) for a, b, d, _, _ in mine)
+            st = set((a, b, d) for a, b, d, _, _ in theirs)
+            diffs.append(dict(tick=tk, py_only=sorted(sm - st)[:3], ts_only=sorted(st - sm)[:3]))
+    rate = tot_match / tot_max if tot_max else None
+    return dict(n_py=n_py, n_ts=n_ts, matched=tot_match, rate=rate, diffs=diffs), None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--n", type=int, default=100)
+    ap.add_argument("--offset", type=int, default=0)
+    ap.add_argument("--out", default=os.path.join(ROOT, "pine", "results", "verify_v0.csv"))
+    ap.add_argument("--details", default=None)
+    a = ap.parse_args()
+    P = load_panel()
+    pool = stock_pool(P)
+    S = strategy_list()[a.offset:a.offset + a.n]
+    rows = []
+    details = {}
+    t00 = time.time()
+    for i, s in enumerate(S):
+        r = dict(id=s["id"], name=s["name"][:80], status="", reason="", n_py=0, n_ts=0, rate="", sec=0)
+        t0 = time.time()
+        try:
+            src, meta = transpile(s["code"])
+        except Unsupported as e:
+            r.update(status="unsupported", reason=str(e)[:100])
+            rows.append(r)
+            continue
+        except Exception as e:  # 轉換器 bug
+            r.update(status="transpile_error", reason=(type(e).__name__ + ": " + str(e))[:100])
+            rows.append(r)
+            continue
+        cols = pick(pool, s["id"])
+        try:
+            trp, info = run(src, meta, P, cols=cols, conservative=False)
+        except Unsupported as e:
+            r.update(status="unsupported", reason=str(e)[:100])
+            rows.append(r)
+            continue
+        except Exception as e:
+            tb = traceback.format_exc().strip().split("\n")
+            r.update(status="py_error", reason=(type(e).__name__ + ": " + str(e))[:80] + " @" + tb[-3].strip()[:60])
+            rows.append(r)
+            continue
+        out, err = run_pinets(s["code"], P, cols)
+        if err:
+            r.update(status="pinets_error", reason=err[:100])
+            rows.append(r)
+            continue
+        cmp_, err = compare(trp, out, P, cols)
+        if err:
+            r.update(status="pinets_error", reason=err[:100])
+            rows.append(r)
+            continue
+        r.update(n_py=cmp_["n_py"], n_ts=cmp_["n_ts"], sec=round(time.time() - t0, 1))
+        if cmp_["n_py"] == 0 and cmp_["n_ts"] == 0:
+            r.update(status="no_trades")
+        else:
+            r.update(rate=round(cmp_["rate"], 4), status="pass" if cmp_["rate"] >= 0.95 else "fail")
+            if info["notes"]:
+                r["reason"] = ";".join(info["notes"])
+        details[s["id"]] = cmp_["diffs"]
+        rows.append(r)
+        print(f"[{i + 1}/{len(S)}] {r['status']:12s} {r['rate']!s:6s} py={r['n_py']} ts={r['n_ts']} {r['sec']}s "
+              f"{s['name'][:50]}", flush=True)
+    import csv
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
+    with open(a.out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        w.writeheader()
+        w.writerows(rows)
+    if a.details:
+        json.dump(details, open(a.details, "w"), indent=1, default=str)
+    c = collections.Counter(r["status"] for r in rows)
+    print("總計", dict(c), f"{time.time() - t00:.0f}s")
+    rc = collections.Counter(r["reason"].split(" @")[0][:40] for r in rows if r["status"] in ("unsupported", "py_error", "transpile_error", "pinets_error"))
+    for k, v in rc.most_common(25):
+        print(f"  {v:3d}  {k}")
+
+
+if __name__ == "__main__":
+    main()
