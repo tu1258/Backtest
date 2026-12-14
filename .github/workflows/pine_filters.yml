@@ -1,0 +1,79 @@
+name: Pine filter overlay (sharded)
+
+# 只在 pine-panel 分支修改 pine/triggers/filters.txt 時執行（或手動）。
+# 對 Release pine-data 的 bt_trades_<k>.parquet（40 片）逐片跑 pine/scripts/filter_overlay.py（濾網／市況事後疊加），
+# 合併成 filter_overlay.csv 上傳到 Release pine-data。
+on:
+  push:
+    branches: [pine-panel]
+    paths: ["pine/triggers/filters.txt"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  overlay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pine-panel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pandas pyarrow pynescript==0.3.0
+      - name: Data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/panel /tmp/fo
+          get() { AID=$(gh api repos/${{ github.repository }}/releases/tags/pine-data --jq ".assets[]|select(.name==\"$1\")|.id"); gh api -H "Accept: application/octet-stream" repos/${{ github.repository }}/releases/assets/$AID > "$2"; }
+          get panel.npz /tmp/panel/panel.npz
+          for k in 0 1; do S=$(( ${{ matrix.shard }} * 2 + k )); get bt_trades_${S}.parquet /tmp/fo/bt_trades_${S}.parquet; done
+          ls -la /tmp/fo
+      - name: Overlay
+        run: |
+          for k in 0 1; do
+            S=$(( ${{ matrix.shard }} * 2 + k ))
+            python pine/scripts/filter_overlay.py --trades /tmp/fo/bt_trades_${S}.parquet --out /tmp/fo/fo_${S}.csv > /tmp/fo/fo_log_${S}.txt 2>&1 &
+          done
+          wait
+          tail -n 5 /tmp/fo/fo_log_*.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fo-${{ matrix.shard }}
+          path: |
+            /tmp/fo/fo_*.csv
+            /tmp/fo/fo_log_*.txt
+  merge:
+    needs: overlay
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/parts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas
+      - name: Merge and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import glob, pandas as pd
+          fs = sorted(glob.glob('/tmp/parts/**/fo_*.csv', recursive=True))
+          d = pd.concat([pd.read_csv(f) for f in fs]).drop_duplicates(['id', 'filter']).sort_values(['id', 'filter'])
+          d.to_csv('/tmp/filter_overlay.csv', index=False)
+          print(len(fs), 'parts', d['id'].nunique(), 'strategies', len(d), 'rows')
+          PY
+          gzip -k /tmp/filter_overlay.csv
+          tar czf /tmp/fo_logs.tgz -C /tmp/parts .
+          gh release upload pine-data /tmp/filter_overlay.csv.gz /tmp/fo_logs.tgz -R ${{ github.repository }} --clobber
