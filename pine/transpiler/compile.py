@@ -186,6 +186,12 @@ class Compiler:
             r = self.stmt(s, m, want_value=value and is_last)
             if value and is_last:
                 last = r
+                if r is None and isinstance(s, (A.Assign, A.ReAssign, A.AugAssign)) and isinstance(s.target, A.Name):
+                    k = self.lookup(s.target.id)
+                    if k is not None:
+                        t = self.tmp()
+                        self.emit(f"{t} = V[{k!r}]")
+                        last = t
             if self.loops and contains_brk(s) and not is_last:
                 lp = self.loops[-1]
                 self.emit(f"{m} = {m} & ~{lp[0]} & ~{lp[1]}")
@@ -241,10 +247,16 @@ class Compiler:
 
     def strategy_decl(self, call):
         for i, a in enumerate(call.args):
-            if a.name and isinstance(a.value, A.Constant):
+            if not a.name:
+                continue
+            if isinstance(a.value, A.Constant):
                 self.strategy_args[a.name] = a.value.value
-            elif a.name in ("pyramiding", "initial_capital") and isinstance(a.value, A.Name):
-                c = self.const_of(a.value.id)
+            elif isinstance(a.value, A.Attribute):
+                dn = dotted(a.value)
+                if dn and dn.startswith("strategy."):
+                    self.strategy_args[a.name] = dn.split(".")[-1]
+            else:
+                c = self.try_const(a.value)
                 if c is not None:
                     self.strategy_args[a.name] = c
 

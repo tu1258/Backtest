@@ -10,6 +10,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -50,7 +51,16 @@ def pick(pool, sid, k=5):
     return np.sort(rng.choice(pool, k, replace=False))
 
 
+def no_margin(code):
+    """驗證時關掉 PineTS 的保證金模型（margin=0）與 slippage：本專案以每筆 1 單位資金計報酬，不模擬資金不足拒單/追繳。"""
+    code = re.sub(r"\bmargin_(long|short)\s*=\s*[\w.]+\s*,?", "", code)
+    code = re.sub(r"\bslippage\s*=\s*[\w.]+\s*,?", "", code)  # 成本由本專案統一計算
+    return re.sub(r"^(\s*strategy\s*\(\s*(?:title\s*=\s*)?(\"[^\"]*\"|'[^']*'))",
+                  r"\1, margin_long=0, margin_short=0", code, count=1, flags=re.M)
+
+
 def run_pinets(code, P, cols, timeout=300):
+    code = no_margin(code)
     dates = P["dates"].astype("datetime64[ms]").astype(np.int64)
     series = []
     for c in cols:

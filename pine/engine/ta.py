@@ -363,7 +363,7 @@ class stoch(TA):
         rg = H - Lo
         r = 100 * (self.v(src) - Lo) / rg
         r = np.where(rg == 0, nan, r)
-        r = np.where(np.isnan(r) & (rg != 0), self.prev, r)
+        r = np.where(np.isnan(r), self.prev, r)  # PineTS：無法計算時沿用前值
         self.prev[m] = r[m]
         return r
 
@@ -713,8 +713,59 @@ class tsi(TA):
 
 
 class sar(TA):
+    """Parabolic SAR（照 Pine 文件的 pine_sar 參考實作）。"""
+
+    def __init__(self, rt):
+        super().__init__(rt)
+        N = rt.N
+        self.res = np.full(N, nan)
+        self.mm = np.full(N, nan)
+        self.acc = np.full(N, nan)
+        self.below = np.zeros(N, bool)
+        self.h1 = np.full(N, nan)
+        self.h2 = np.full(N, nan)
+        self.l1 = np.full(N, nan)
+        self.l2 = np.full(N, nan)
+
     def __call__(self, m, start, inc, mx):
-        raise Unsupported("ta.sar")
+        c = self.rt.cur
+        H, L, C = c["high"], c["low"], c["close"]
+        bi = self.rt.bi
+        start, inc, mx = float(num(start)), float(num(inc)), float(num(mx))
+        res, mm, acc, below = self.res.copy(), self.mm.copy(), self.acc.copy(), self.below.copy()
+        first = bi == 1
+        up = C > self.rt.pc
+        below = np.where(first, up, below)
+        mm = np.where(first, np.where(up, H, L), mm)
+        res = np.where(first, np.where(up, self.l1, self.h1), res)
+        acc = np.where(first, start, acc)
+        ftb = first.copy()
+        res = res + acc * (mm - res)
+        flip_dn = below & (res > L)
+        flip_up = ~below & (res < H)
+        res = np.where(flip_dn, np.maximum(H, mm), np.where(flip_up, np.minimum(L, mm), res))
+        mm2 = np.where(flip_dn, L, np.where(flip_up, H, mm))
+        acc = np.where(flip_dn | flip_up, start, acc)
+        ftb = ftb | flip_dn | flip_up
+        below = np.where(flip_dn, False, np.where(flip_up, True, below))
+        mm = mm2
+        nb = ~ftb & below & (H > mm)
+        ns = ~ftb & ~below & (L < mm)
+        mm = np.where(nb, H, np.where(ns, L, mm))
+        acc = np.where(nb | ns, np.minimum(acc + inc, mx), acc)
+        r1 = np.where(below, np.minimum(res, self.l1), np.maximum(res, self.h1))
+        r2 = np.where(below, np.minimum(r1, self.l2), np.maximum(r1, self.h2))
+        res = np.where(bi > 1, r2, r1)
+        res = np.where(bi < 1, nan, res)
+        self.res = np.where(m, res, self.res)
+        self.mm = np.where(m, mm, self.mm)
+        self.acc = np.where(m, acc, self.acc)
+        self.below = np.where(m, below, self.below)
+        self.h2 = np.where(m, self.h1, self.h2)
+        self.l2 = np.where(m, self.l1, self.l2)
+        self.h1 = np.where(m, H, self.h1)
+        self.l1 = np.where(m, L, self.l1)
+        return res
 
 
 TA_FUNCS = {
@@ -726,7 +777,7 @@ TA_FUNCS = {
     "cci": cci, "supertrend": supertrend, "barssince": barssince, "valuewhen": valuewhen,
     "pivothigh": pivothigh, "pivotlow": pivotlow, "dmi": dmi, "linreg": linreg, "cum": cum, "mfi": mfi,
     "wpr": wpr, "percentrank": percentrank, "median": median, "max": tmax, "min": tmin, "cmo": cmo, "tsi": tsi,
-    "correlation": correlation,
+    "correlation": correlation, "sar": sar,
 }
 # 不是 ta 命名空間但需要狀態的
 STATEFUL_GLOBAL = {"fixnan": fixnan, "math.sum": msum}
