@@ -23,8 +23,10 @@ from pine.scripts.portfolio import perf  # noqa: E402
 from pine.scripts.run_all import universe, groups  # noqa: E402
 
 
-def benchmarks(P):
-    U25, _ = universe(P)
+def benchmarks(P, univ=25):
+    U25, U10 = universe(P)
+    if univ == 10:
+        U25 = U10
     grp = groups(P["tick"])
     A = P["A"].astype(np.float64)
     r = A[1:] / A[:-1] - 1

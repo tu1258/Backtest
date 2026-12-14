@@ -39,9 +39,10 @@ jobs:
           ls -la /tmp/fo
       - name: Overlay
         run: |
+          ARGS=""; grep -q u10 pine/triggers/filters.txt && ARGS="--univ 10"
           for k in 0 1; do
             S=$(( ${{ matrix.shard }} * 2 + k ))
-            python pine/scripts/filter_overlay.py --trades /tmp/fo/bt_trades_${S}.parquet --out /tmp/fo/fo_${S}.csv > /tmp/fo/fo_log_${S}.txt 2>&1 &
+            python pine/scripts/filter_overlay.py --trades /tmp/fo/bt_trades_${S}.parquet --out /tmp/fo/fo_${S}.csv $ARGS > /tmp/fo/fo_log_${S}.txt 2>&1 &
           done
           wait
           tail -n 5 /tmp/fo/fo_log_*.txt
@@ -56,6 +57,9 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pine-panel
       - uses: actions/download-artifact@v4
         with:
           path: /tmp/parts
@@ -74,6 +78,8 @@ jobs:
           d.to_csv('/tmp/filter_overlay.csv', index=False)
           print(len(fs), 'parts', d['id'].nunique(), 'strategies', len(d), 'rows')
           PY
-          gzip -k /tmp/filter_overlay.csv
-          tar czf /tmp/fo_logs.tgz -C /tmp/parts .
-          gh release upload pine-data /tmp/filter_overlay.csv.gz /tmp/fo_logs.tgz -R ${{ github.repository }} --clobber
+          SUF=""; grep -q u10 pine/triggers/filters.txt && SUF="_u10"
+          mv /tmp/filter_overlay.csv /tmp/filter_overlay${SUF}.csv
+          gzip -k /tmp/filter_overlay${SUF}.csv
+          tar czf /tmp/fo_logs${SUF}.tgz -C /tmp/parts .
+          gh release upload pine-data /tmp/filter_overlay${SUF}.csv.gz /tmp/fo_logs${SUF}.tgz -R ${{ github.repository }} --clobber

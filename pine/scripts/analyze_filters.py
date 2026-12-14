@@ -29,9 +29,11 @@ def main():
     ap.add_argument("--panel", default="/tmp/panel/panel.npz")
     ap.add_argument("--outdir", default=os.path.join(ROOT, "pine", "results"))
     ap.add_argument("--min_n", type=int, default=100)
+    ap.add_argument("--univ", type=int, default=25, choices=(25, 10))
+    ap.add_argument("--tag", default="", help="輸出檔名後綴，例如 _u10")
     a = ap.parse_args()
     d = pd.read_csv(a.overlay)
-    bm = benchmarks(load_panel(a.panel))
+    bm = benchmarks(load_panel(a.panel), a.univ)
     ew = {k: v["sharpe"] for k, v in bm.items()}
     summ = pd.read_csv(os.path.join(ROOT, "pine/results/bt_summary.csv")).set_index("id")
     pooc = set()
@@ -64,7 +66,7 @@ def main():
     cols = ["id", "filter", "name", "pooc", "A_n1", "A_n2", "A_sh1", "A_sh2", "A_shK1", "A_shK2", "A_sh1_c20", "A_sh2_c20",
             "RTA_sh1", "RTA_sh2", "A_min_none", "B_sh1", "B_sh2", "B_shK1", "B_shK2", "pass_A", "pass_luck", "pass_B"]
     f.loc[c1, cols].sort_values("A_min" if False else "A_sh1", ascending=False).to_csv(
-        os.path.join(a.outdir, "filters_pass.csv"), index=False)
+        os.path.join(a.outdir, "filters_pass" + a.tag + ".csv"), index=False)
     # 濾網的一般效果
     eff = f[f["n_ok"]].groupby("filter").agg(
         n=("id", "size"), dA_med=("dA", "median"), dRT_med=("dRT", "median"),
@@ -72,8 +74,8 @@ def main():
         pass_B=("pass_B", "sum")).reset_index()
     eff["edge_med"] = (f[f["n_ok"]].assign(e=lambda x: x["dA"] - x["dRT"]).groupby("filter")["e"].median().values)
     eff = eff.sort_values("dA_med", ascending=False)
-    eff.to_csv(os.path.join(a.outdir, "filters_effect.csv"), index=False)
-    L = ["# 濾網／市況疊加總覽（自動產生，analyze_filters.py）", ""]
+    eff.to_csv(os.path.join(a.outdir, "filters_effect" + a.tag + ".csv"), index=False)
+    L = [f"# 濾網／市況疊加總覽（自動產生，analyze_filters.py；股票池 ≥{a.univ}00 萬）", ""]
     L.append(f"- 策略 {n_strat} 個 × 單層濾網 {f['filter'].nunique()} 個 = 試過 {n_combo} 個組合"
              f"（交易數兩段都 ≥ {a.min_n} 的 {int(f['n_ok'].sum())} 個）。")
     L.append("- 基準 Sharpe：" + "、".join(f"{k} {v:.2f}" for k, v in ew.items()))
@@ -103,7 +105,7 @@ def main():
         L.append(f"| {r['id']} | {r['filter']} | {r['name'][:40]} | {'是' if r['pooc'] else ''} | {r['A_sh1']:.2f} | "
                  f"{r['A_sh2']:.2f} | {r['A_shK1']:.2f}/{r['A_shK2']:.2f} | {r['RTA_sh1']:.2f}/{r['RTA_sh2']:.2f} | "
                  f"{r['A_min_none']:.2f} | {r['B_sh1']:.2f} | {r['B_sh2']:.2f} | {r['B_shK1']:.2f}/{r['B_shK2']:.2f} |")
-    open(os.path.join(a.outdir, "filters_overview.md"), "w").write("\n".join(L) + "\n")
+    open(os.path.join(a.outdir, "filters_overview" + a.tag + ".md"), "w").write("\n".join(L) + "\n")
     print("\n".join(L))
 
 

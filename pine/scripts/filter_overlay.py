@@ -199,12 +199,15 @@ def main():
     ap.add_argument("--panel", default="/tmp/panel/panel.npz")
     ap.add_argument("--ids", default="")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--univ", type=int, default=25, choices=(25, 10), help="股票池：20 日平均成交額 ≥ 2,500 萬（25）或 ≥ 1,000 萬（10）")
     a = ap.parse_args()
     import pyarrow.parquet as pq
     t0 = time.time()
     P = load_panel(a.panel)
     T = P["C"].shape[0]
-    U25, _ = universe(P)
+    U25, U10 = universe(P)
+    if a.univ == 10:
+        U25 = U10  # 以下所有「股票池」都改用 ≥1,000 萬（變數名沿用）
     grp = groups(P["tick"])
     sf, mf = build_filters(P, U25)
     print("filters built", round(time.time() - t0, 1), "s", flush=True)
