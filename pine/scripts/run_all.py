@@ -216,7 +216,7 @@ def main():
                 op = info["open"]
                 tr = {k: np.concatenate([tr[k], op[k].astype(tr[k].dtype)]) for k in tr}
             row.update(summarize(tr, P, U25, U10, grp, p1, p2))
-            row.update(portfolio_stats(tr, P, U25, grp, p1, p2, int(sid, 16) % (2 ** 31)))
+            row.update(portfolio_stats(tr, P, U25, grp, p1, p2, int(sid.split("~")[0], 16) % (2 ** 31)))
             if a.trades and len(tr["s"]):
                 keep = U10[np.maximum(tr["t_in"] - 1, 0), tr["s"]]  # 只存股票池（≥1,000 萬）內的交易，縮小檔案
                 tk = {k: v[keep] for k, v in tr.items()}
