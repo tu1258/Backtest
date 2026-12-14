@@ -41,10 +41,12 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
     rt.pc = np.full(N, nan)
     rt.cur = {}
     rt.t = 0
+    rt.tms = tms
     sa = meta["strategy"]
     S = Broker(rt, pyramiding=sa.get("pyramiding", 1) or 1, pooc=bool(sa.get("process_orders_on_close", False)),
                conservative=conservative, initial_capital=float(sa.get("initial_capital", 1e6) or 1e6),
-               qty_type=sa.get("default_qty_type", "fixed"), qty_value=sa.get("default_qty_value", 1))
+               qty_type=sa.get("default_qty_type", "fixed"), qty_value=sa.get("default_qty_value", 1),
+               has_order=bool(meta.get("has_order", False)), version=meta.get("ver", 5))
     env = Env()
     env.S = S
     env.V = {k: np.full(N, nan) for k in meta["vkeys"]}
@@ -66,6 +68,9 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
     mo = tpart("month", tms)
     dm = tpart("dayofmonth", tms)
     dw = tpart("dayofweek", tms)
+    # 內建量能累計序列（ta.accdist/pvt/wad/nvi/pvi；語意對照 PineTS）
+    acc_ = np.zeros(N); pvt_ = np.zeros(N); wad_ = np.zeros(N); nvi_ = np.ones(N); pvi_ = np.ones(N)
+    pv_ = np.full(N, nan)
     for t in range(t0, t1):
         valid = valid_all[t]
         if not valid.any():
@@ -90,6 +95,27 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
         B["last_bar_index"] = lastbi.astype(float)
         B["islast"] = rt.bi == lastbi
         B["isfirst"] = rt.bi == 0
+        if True:  # 量能內建序列（便宜，每根都算）
+            rng = h - l
+            pc_ = rt.pc
+            okb = valid & ~np.isnan(Vo[t])
+            acc_ = np.where(okb, acc_ + np.where(rng != 0, ((c - l) - (h - c)) / np.where(rng != 0, rng, 1) * v, 0), acc_)
+            okp = okb & ~np.isnan(pc_) & (pc_ != 0)
+            pvt_ = np.where(okp, pvt_ + (c - pc_) / np.where(okp, pc_, 1) * v, pvt_)
+            th, tl = np.fmax(h, pc_), np.fmin(l, pc_)
+            mom = c - pc_
+            gain = np.where(np.isnan(pc_), 0, np.where(mom > 0, c - tl, np.where(mom < 0, c - th, 0)))
+            wad_ = np.where(valid, wad_ + gain, wad_)
+            c1 = np.nan_to_num(pc_)
+            v1 = np.nan_to_num(pv_)
+            chg = (c - c1) / np.where(c1 != 0, c1, 1)
+            okn = valid & (c != 0) & (c1 != 0)
+            nvi_ = np.where(okn & (v < v1), nvi_ + chg * nvi_, nvi_)
+            pvi_ = np.where(okn & (v > v1), pvi_ + chg * pvi_, pvi_)
+            B["ta_accdist"], B["ta_pvt"], B["ta_wad"], B["ta_nvi"], B["ta_pvi"] = acc_, pvt_, wad_, nvi_, pvi_
+            B["ta_iii"] = np.where(rng != 0, (2 * c - h - l) / np.where(rng != 0, rng, 1) * v, 0)
+            B["ta_wvad"] = np.where(rng != 0, (c - o) / np.where(rng != 0, rng, 1) * v, 0)
+            pv_ = np.where(valid, v, pv_)
         S.process_bar(t, o, h, l, c, valid)
         step(valid)
         if trace is not None:

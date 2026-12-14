@@ -618,6 +618,44 @@ class percentrank(_WinTA):
         return np.where(w.cnt >= L + 1, 100 * (o <= x).sum(0) / L, nan)
 
 
+class _pctl(TA):
+    """ta.percentile_*：最近 L 次呼叫的值（含 na 的位置，排序時去掉 na），呼叫次數 < L 時為 na（PineTS 語意）。"""
+    mode = "linear"
+
+    def __call__(self, m, src, L, pct):
+        L = scalar_len(L)
+        pct = float(np.nanmean(num(pct))) if isarr(num(pct)) else float(pct)
+        if self.st is None or self.st[0].shape[0] != L:
+            self.st = (np.full((L, self.N), nan), np.zeros(self.N, np.int64))
+        buf, cnt = self.st
+        x = self.v(src)
+        mm = np.asarray(m, bool) & np.ones(self.N, bool)
+        idx = (cnt % L)[mm]
+        buf[idx, np.nonzero(mm)[0]] = x[mm]
+        cnt[mm] += 1
+        a = np.sort(buf, 0)  # nan 排在最後
+        n = (~np.isnan(buf)).sum(0)
+        ar = np.arange(self.N)
+        if self.mode == "linear":
+            index = np.clip(pct / 100 * n - 0.5, 0, np.maximum(n - 1, 0))
+            lo = np.floor(index).astype(np.int64)
+            hi = np.minimum(lo + 1, np.maximum(n - 1, 0))
+            v = a[lo, ar] + (index - lo) * (a[hi, ar] - a[lo, ar])
+            v = np.where(lo >= n - 1, a[np.maximum(n - 1, 0), ar], v)
+        else:
+            index = np.clip(np.ceil(pct / 100 * n) - 1, 0, np.maximum(n - 1, 0)).astype(np.int64)
+            v = a[index, ar]
+        return np.where((cnt >= L) & (n > 0), v, nan)
+
+
+class pct_linear(_pctl):
+    mode = "linear"
+
+
+class pct_nearest(_pctl):
+    mode = "nearest"
+
+
 class median(_WinTA):
     def __call__(self, m, src, L):
         L = scalar_len(L)
@@ -776,7 +814,8 @@ TA_FUNCS = {
     "rising": rising, "falling": falling, "macd": macd, "stoch": stoch, "bb": bb, "bbw": bbw, "kc": kc, "kcw": kcw,
     "cci": cci, "supertrend": supertrend, "barssince": barssince, "valuewhen": valuewhen,
     "pivothigh": pivothigh, "pivotlow": pivotlow, "dmi": dmi, "linreg": linreg, "cum": cum, "mfi": mfi,
-    "wpr": wpr, "percentrank": percentrank, "median": median, "max": tmax, "min": tmin, "cmo": cmo, "tsi": tsi,
+    "wpr": wpr, "percentrank": percentrank, "percentile_linear_interpolation": pct_linear,
+    "percentile_nearest_rank": pct_nearest, "median": median, "max": tmax, "min": tmin, "cmo": cmo, "tsi": tsi,
     "correlation": correlation, "sar": sar,
 }
 # 不是 ta 命名空間但需要狀態的

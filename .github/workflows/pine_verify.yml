@@ -1,0 +1,73 @@
+name: Pine verify (sharded)
+
+# 只在 pine-panel 分支修改 pine/triggers/verify.txt 時執行（或手動）。
+# 對所有 v5/v6 非多週期策略做 panel 引擎 vs PineTS 逐筆比對，12 片 × 每片 4 個行程。
+on:
+  push:
+    branches: [pine-panel]
+    paths: ["pine/triggers/verify.txt"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pine-panel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install numpy pandas pyarrow pynescript==0.3.0
+      - run: npm ci
+        working-directory: pine/verify
+      - name: Data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/panel
+          AID=$(gh api repos/${{ github.repository }}/releases/tags/pine-data --jq '.assets[]|select(.name=="panel.npz")|.id')
+          gh api -H "Accept: application/octet-stream" repos/${{ github.repository }}/releases/assets/$AID > /tmp/panel/panel.npz
+          python pine/scripts/extract_strategies.py
+      - name: Verify
+        run: |
+          mkdir -p /tmp/out
+          PER=52
+          for k in 0 1 2 3; do
+            OFF=$(( (${{ matrix.shard }} * 4 + k) * PER ))
+            python -m pine.verify.verify --n $PER --offset $OFF --out /tmp/out/part_${OFF}.csv --details /tmp/out/part_${OFF}.json > /tmp/out/log_${OFF}.txt 2>&1 &
+          done
+          wait
+          tail -n 30 /tmp/out/log_*.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ matrix.shard }}
+          path: /tmp/out/
+  merge:
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pine-panel
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/parts
+      - name: Merge and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python pine/scripts/merge_verify.py /tmp/parts /tmp/verify_all.csv /tmp/verify_all_diffs.json
+          gh release upload pine-data /tmp/verify_all.csv /tmp/verify_all_diffs.json -R ${{ github.repository }} --clobber

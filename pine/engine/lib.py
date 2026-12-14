@@ -91,11 +91,25 @@ def timestamp(*a):
         return float(pd.Timestamp(a[0]).tz_localize(None).value // 10 ** 6)
     if a and isinstance(a[0], str):
         a = a[1:]
-    a = [int(num(x)) for x in a] + [0] * (6 - len(a))
-    y, mo, d, h, mi, s = a[:6]
-    base = np.datetime64(f"{y:04d}-01-01") + np.timedelta64(0, "D")
-    dt = (base.astype("datetime64[M]") + (mo - 1)).astype("datetime64[D]") + (d - 1)
-    return float(dt.astype("datetime64[ms]").astype(np.int64)) + h * 3600000 + mi * 60000 + s * 1000
+    a = [num(x) for x in a] + [0] * (6 - len(a))
+    if not any(isinstance(x, np.ndarray) for x in a):
+        a = [int(x) for x in a]
+        y, mo, d, h, mi, s = a[:6]
+        base = np.datetime64(f"{y:04d}-01-01") + np.timedelta64(0, "D")
+        dt = (base.astype("datetime64[M]") + (mo - 1)).astype("datetime64[D]") + (d - 1)
+        return float(dt.astype("datetime64[ms]").astype(np.int64)) + h * 3600000 + mi * 60000 + s * 1000
+    # 向量版（各股不同的參數，例如 year(strategy.opentrades.entry_time(0))）
+    n = max(len(x) for x in a if isinstance(x, np.ndarray))
+    A = [np.broadcast_to(np.asarray(x, float), (n,)) for x in a[:6]]
+    bad = np.zeros(n, bool)
+    for x in A:
+        bad |= np.isnan(x)
+    y, mo, d, h, mi, s = [np.where(bad, 0, x).astype(np.int64) for x in A]
+    yy = np.where(bad, 1970, y) - 1970
+    mon = (yy * 12 + (np.where(bad, 1, mo) - 1)).astype("datetime64[M]")
+    dt = mon.astype("datetime64[D]") + (np.where(bad, 1, d) - 1)
+    r = dt.astype("datetime64[ms]").astype(np.int64).astype(float) + h * 3600000 + mi * 60000 + s * 1000
+    return np.where(bad, np.nan, r)
 
 
 def tpart(name, t):

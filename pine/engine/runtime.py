@@ -31,18 +31,19 @@ def tb(x):
         if x.dtype.kind in "fiu":
             return (x != 0) & ~np.isnan(x) if x.dtype.kind == "f" else x != 0
         return np.zeros(x.shape, bool)
+    # 純量一律回傳 np.bool_：產生的程式碼會用 `M & ~c` 組遮罩，Python bool 的 ~ 會變成 -1/-2（整數）而出錯
     if x is None:
-        return False
+        return np.False_
     if isinstance(x, (bool, np.bool_)):
-        return bool(x)
+        return np.bool_(x)
     if isinstance(x, (int, float, np.integer, np.floating)):
-        return bool(x == x and x != 0)
-    return bool(x)
+        return np.bool_(x == x and x != 0)
+    return np.bool_(bool(x))
 
 
 def NOT(x):
     v = tb(x)
-    return ~v if isinstance(v, np.ndarray) else (not v)
+    return ~v if isinstance(v, np.ndarray) else np.bool_(not v)
 
 
 def AND(*xs):

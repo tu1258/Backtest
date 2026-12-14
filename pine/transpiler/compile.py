@@ -34,7 +34,8 @@ TA_SIG = {
     "valuewhen": ["condition", "source", "occurrence"], "pivothigh": ["source", "leftbars", "rightbars"],
     "pivotlow": ["source", "leftbars", "rightbars"], "dmi": ["diLength", "adxSmoothing"],
     "linreg": ["source", "length", "offset"], "cum": ["source"], "mfi": ["series", "length"], "wpr": ["length"],
-    "percentrank": ["source", "length"], "median": ["source", "length"], "max": ["source"], "min": ["source"],
+    "percentrank": ["source", "length"], "percentile_linear_interpolation": ["source", "length", "percentage"],
+    "percentile_nearest_rank": ["source", "length", "percentage"], "median": ["source", "length"], "max": ["source"], "min": ["source"],
     "cmo": ["series", "length"], "tsi": ["source", "short_length", "long_length"],
     "correlation": ["source1", "source2", "length"], "sar": ["start", "inc", "max"],
 }
@@ -46,7 +47,9 @@ STRAT_SIG = {
              "comment_trailing", "alert_message", "alert_profit", "alert_loss", "alert_trailing", "disable_alert"],
     "close": ["id", "comment", "qty", "qty_percent", "alert_message", "immediately", "disable_alert"],
     "close_all": ["comment", "alert_message", "immediately", "disable_alert"],
-    "cancel": ["id"], "cancel_all": [], "order": ["id", "direction", "qty", "limit", "stop"],
+    "cancel": ["id"], "cancel_all": [],
+    "order": ["id", "direction", "qty", "limit", "stop", "oca_name", "oca_type", "comment", "alert_message",
+              "disable_alert"],
 }
 BROKER_KW = {"id", "direction", "qty", "limit", "stop", "oca_name", "oca_type", "comment", "alert_message",
              "disable_alert", "from_entry", "qty_percent", "profit", "loss", "trail_price", "trail_points",
@@ -104,6 +107,8 @@ def contains_brk(node):
 class Compiler:
     def __init__(self, code):
         self.code = code
+        _v = re.search(r"@version\s*=\s*(\d+)", code)
+        self.ver = int(_v.group(1)) if _v else 5
         try:
             self.tree = parse(code)
         except Exception as ex:  # noqa
@@ -175,7 +180,8 @@ class Compiler:
 
     def meta(self):
         return dict(ta_sites=self.ta_sites, hist={k: v[0] for k, v in self.hist.items()}, vkeys=sorted(self.vkeys),
-                    varinit=sorted(self.varinit), strategy=self.strategy_args, notes=sorted(self.notes))
+                    varinit=sorted(self.varinit), strategy=self.strategy_args, notes=sorted(self.notes),
+                    has_order=getattr(self, "has_order", False), ver=self.ver)
 
     # ---------------------------------------------------------- statements
     def block(self, stmts, m, value=False):
@@ -522,7 +528,11 @@ class Compiler:
         consts = {
             "strategy.long": "1", "strategy.short": "-1", "math.pi": repr(math.pi), "math.e": repr(math.e),
             "math.phi": repr((1 + 5 ** 0.5) / 2), "math.rphi": repr(2 / (1 + 5 ** 0.5)),
-            "syminfo.mintick": "0.01", "syminfo.pointvalue": "1.0", "syminfo.ticker": "''", "syminfo.tickerid": "''",
+            "syminfo.mintick": "0.01", "syminfo.minmove": "1", "syminfo.pricescale": "100",
+            "syminfo.basecurrency": "''", "syminfo.volumetype": "'base'", "syminfo.mincontract": "1",
+            "strategy.commission.percent": "'percent'", "strategy.commission.cash_per_contract": "'cpc'",
+            "strategy.commission.cash_per_order": "'cpo'", "strategy.oca.cancel": "'cancel'",
+            "strategy.oca.reduce": "'reduce'", "strategy.oca.none": "'none'", "syminfo.pointvalue": "1.0", "syminfo.ticker": "''", "syminfo.tickerid": "''",
             "syminfo.timezone": "'UTC'", "syminfo.currency": "'USD'", "syminfo.type": "'stock'",
             "syminfo.session": "'regular'", "syminfo.prefix": "''", "syminfo.root": "''", "syminfo.description": "''",
             "timeframe.period": "'D'", "timeframe.isintraday": "False", "timeframe.isdaily": "True",
@@ -538,11 +548,12 @@ class Compiler:
             "strategy.opentrades": "S.opentrades()", "strategy.closedtrades": "S.closedtrades()",
             "strategy.netprofit": "S.netprofit()", "strategy.openprofit": "S.openprofit()",
             "strategy.equity": "S.equity()", "strategy.initial_capital": "S.cap0",
-            "strategy.wintrades": "S.nwin.astype(float)", "strategy.losstrades": "(S.nclosed - S.nwin).astype(float)",
+            "strategy.wintrades": "S.nwin.astype(float)", "strategy.losstrades": "S.nloss.astype(float)",
+            "strategy.eventrades": "(S.nclosed - S.nwin - S.nloss).astype(float)",
             "dayofweek.sunday": "1", "dayofweek.monday": "2", "dayofweek.tuesday": "3", "dayofweek.wednesday": "4",
             "dayofweek.thursday": "5", "dayofweek.friday": "6", "dayofweek.saturday": "7",
-            "ta.vwap": "B['hlc3']", "ta.accdist": None, "ta.iii": None, "ta.nvi": None, "ta.pvi": None,
-            "ta.pvt": None, "ta.wad": None, "ta.wvad": None,
+            "ta.vwap": "B['hlc3']", "ta.accdist": "B['ta_accdist']", "ta.iii": "B['ta_iii']", "ta.nvi": "B['ta_nvi']",
+            "ta.pvi": "B['ta_pvi']", "ta.pvt": "B['ta_pvt']", "ta.wad": "B['ta_wad']", "ta.wvad": "B['ta_wvad']",
         }
         if dn in consts:
             if consts[dn] is None:
@@ -707,7 +718,8 @@ class Compiler:
             return f"R.tpart({dn!r}, {args[0]})"
         if dn in ("time", "time_close"):
             if len(args) >= 2 or "session" in kws:
-                raise Unsupported("time() with session")
+                # 盤中時段策略：日線上 TV/PineTS 多半回傳 na（不在時段內），對日線無意義 → 跳過
+                raise Unsupported("time() with session (intraday)")
             return f"B[{dn!r}]"
         if dn == "timeframe.in_seconds":
             return "86400"
@@ -719,6 +731,8 @@ class Compiler:
 
     def strategy_call(self, parts, e, m):
         f = ".".join(parts[1:])
+        if f == "order":
+            self.has_order = True
         if f in STRAT_SIG:
             amap = self.args_map(e, STRAT_SIG[f], m, "strategy." + f)
             kws = []
@@ -734,6 +748,12 @@ class Compiler:
             return f"S.ot_entry_bar_index({args[0]})"
         if f == "opentrades.size":
             return f"S.ot_size({args[0]})"
+        if f == "opentrades.entry_time":
+            return f"S.ot_entry_time({args[0]})"
+        if f == "opentrades.profit":
+            return f"S.ot_profit({args[0]})"
+        if f.startswith("closedtrades.") and f.count(".") == 1 and args:
+            return f"S.ct_get({f.split('.')[1]!r}, {args[0]})"
         if f.startswith("risk."):
             raise Unsupported("strategy.risk")
         raise Unsupported(f"strategy.{f}")

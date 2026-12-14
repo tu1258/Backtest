@@ -7,6 +7,7 @@
 """
 import argparse
 import collections
+import signal
 import hashlib
 import json
 import os
@@ -59,7 +60,7 @@ def no_margin(code):
                   r"\1, margin_long=0, margin_short=0", code, count=1, flags=re.M)
 
 
-def run_pinets(code, P, cols, timeout=300):
+def run_pinets(code, P, cols, timeout=120):
     code = no_margin(code)
     dates = P["dates"].astype("datetime64[ms]").astype(np.int64)
     series = []
@@ -121,12 +122,34 @@ def compare(trp, out, P, cols, ptol=1e-4):
     return dict(n_py=n_py, n_ts=n_ts, matched=tot_match, rate=rate, diffs=diffs), None
 
 
+def _dump(out, rows, dpath, details):
+    import csv
+    if not rows:
+        return
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        w.writeheader()
+        w.writerows(rows)
+    if dpath:
+        json.dump(details, open(dpath, "w"), indent=1, default=str)
+
+
+class _Timeout(Exception):
+    pass
+
+
+def _alarm(*_):
+    raise _Timeout()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--out", default=os.path.join(ROOT, "pine", "results", "verify_v0.csv"))
     ap.add_argument("--details", default=None)
+    ap.add_argument("--py-timeout", type=int, default=240, help="Python 端單一策略秒數上限")
     a = ap.parse_args()
     P = load_panel()
     pool = stock_pool(P)
@@ -137,24 +160,38 @@ def main():
     for i, s in enumerate(S):
         r = dict(id=s["id"], name=s["name"][:80], status="", reason="", n_py=0, n_ts=0, rate="", sec=0)
         t0 = time.time()
+        signal.signal(signal.SIGALRM, _alarm)
+        signal.alarm(60)
         try:
             src, meta = transpile(s["code"])
+            signal.alarm(0)
         except Unsupported as e:
+            signal.alarm(0)
             r.update(status="unsupported", reason=str(e)[:100])
             rows.append(r)
             continue
-        except Exception as e:  # 轉換器 bug
+        except Exception as e:  # 轉換器 bug（含逾時）
+            signal.alarm(0)
             r.update(status="transpile_error", reason=(type(e).__name__ + ": " + str(e))[:100])
             rows.append(r)
             continue
         cols = pick(pool, s["id"])
+        signal.signal(signal.SIGALRM, _alarm)
+        signal.alarm(a.py_timeout)
         try:
             trp, info = run(src, meta, P, cols=cols, conservative=False)
+            signal.alarm(0)
+        except _Timeout:
+            r.update(status="py_error", reason="python timeout")
+            rows.append(r)
+            continue
         except Unsupported as e:
+            signal.alarm(0)
             r.update(status="unsupported", reason=str(e)[:100])
             rows.append(r)
             continue
         except Exception as e:
+            signal.alarm(0)
             tb = traceback.format_exc().strip().split("\n")
             r.update(status="py_error", reason=(type(e).__name__ + ": " + str(e))[:80] + " @" + tb[-3].strip()[:60])
             rows.append(r)
@@ -178,16 +215,11 @@ def main():
                 r["reason"] = ";".join(info["notes"])
         details[s["id"]] = cmp_["diffs"]
         rows.append(r)
+        if (i + 1) % 10 == 0:
+            _dump(a.out, rows, a.details, details)
         print(f"[{i + 1}/{len(S)}] {r['status']:12s} {r['rate']!s:6s} py={r['n_py']} ts={r['n_ts']} {r['sec']}s "
               f"{s['name'][:50]}", flush=True)
-    import csv
-    os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    with open(a.out, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-        w.writeheader()
-        w.writerows(rows)
-    if a.details:
-        json.dump(details, open(a.details, "w"), indent=1, default=str)
+    _dump(a.out, rows, a.details, details)
     c = collections.Counter(r["status"] for r in rows)
     print("總計", dict(c), f"{time.time() - t00:.0f}s")
     rc = collections.Counter(r["reason"].split(" @")[0][:40] for r in rows if r["status"] in ("unsupported", "py_error", "transpile_error", "pinets_error"))
