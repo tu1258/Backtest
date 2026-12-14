@@ -91,6 +91,18 @@ def timestamp(*a):
         return float(pd.Timestamp(a[0]).tz_localize(None).value // 10 ** 6)
     if a and isinstance(a[0], str):
         a = a[1:]
+    if any(np.ndim(num(x)) > 0 for x in a):  # 參數是 series：逐元素向量計算（na → na）
+        arrs = np.broadcast_arrays(*[np.asarray(num(x), float) for x in a] + [np.zeros(1)] * (6 - len(a)))
+        y, mo, d, h, mi, s = arrs[:6]
+        ok = ~(np.isnan(y) | np.isnan(mo) | np.isnan(d))
+        yy = np.where(ok, y, 1970).astype(np.int64)
+        mm = np.where(ok, mo, 1).astype(np.int64)
+        dd = np.where(ok, d, 1).astype(np.int64)
+        months = (yy - 1970) * 12 + (mm - 1)
+        dt = months.astype("datetime64[M]").astype("datetime64[D]") + (dd - 1)
+        ms = dt.astype("datetime64[ms]").astype(np.int64).astype(float)
+        ms = ms + np.nan_to_num(h) * 3600000 + np.nan_to_num(mi) * 60000 + np.nan_to_num(s) * 1000
+        return np.where(ok, ms, np.nan)
     a = [int(num(x)) for x in a] + [0] * (6 - len(a))
     y, mo, d, h, mi, s = a[:6]
     base = np.datetime64(f"{y:04d}-01-01") + np.timedelta64(0, "D")

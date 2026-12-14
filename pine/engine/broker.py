@@ -39,10 +39,12 @@ def grid(px, up, tick):
 
 class Broker:
     def __init__(self, rt, pyramiding=1, pooc=False, mintick=0.01, conservative=True, initial_capital=1e6,
-                 qty_type="fixed", qty_value=1.0):
+                 qty_type="fixed", qty_value=1.0, width=None):
         self.rt = rt
         N = self.N = rt.N
-        self.P = P = int(max(1, min(int(pyramiding or 1), 20)))
+        self.P = int(max(1, min(int(pyramiding or 1), 20)))
+        # 陣列寬度（最多同時幾個 lot）；strategy.order 不受 pyramiding 限制，需要較寬
+        self.W = P = int(max(self.P, width or 0))
         self.pooc = bool(pooc)
         self.tick = mintick
         self.cons = conservative
@@ -65,6 +67,13 @@ class Broker:
         self.nclosed = np.zeros(N, np.int64)
         self.nwin = np.zeros(N, np.int64)
         self.profit = np.zeros(N)
+        self.gprof = np.zeros(N)
+        self.gloss = np.zeros(N)
+        self.neven = np.zeros(N, np.int64)
+        self.allow = "all"  # strategy.risk.allow_entry_in
+        self.track_ct = False  # strategy.closedtrades.*：每檔保留最近 CTK 筆已平倉交易
+        self.CTK = 32
+        self.ct = None
         self.ar = np.arange(N)
         self.notes = set()
 
@@ -78,7 +87,7 @@ class Broker:
         return self.ids[id_]
 
     def lot_valid(self):
-        return np.arange(self.P)[None, :] < self.n[:, None]
+        return np.arange(self.W)[None, :] < self.n[:, None]
 
     def lots_of(self, code):
         v = self.lot_valid()
@@ -109,6 +118,26 @@ class Broker:
         self.trades.append((r, self.lt[r, c], np.full(len(r), t), d, self.lpx[r, c], p, self.lid[r, c], w))
         pr = (p - self.lpx[r, c]) * d * qq
         np.add.at(self.profit, r, pr)
+        np.add.at(self.gprof, r, np.where(pr > 0, pr, 0.0))
+        np.add.at(self.gloss, r, np.where(pr < 0, -pr, 0.0))
+        np.add.at(self.neven, r, (pr == 0).astype(np.int64))
+        if self.track_ct:
+            if self.ct is None:
+                self.ct = {k: np.full((self.N, self.CTK), nan) for k in
+                           ("profit", "entry_price", "exit_price", "entry_time", "exit_time", "entry_bar_index",
+                            "exit_bar_index", "size")}
+            K = self.CTK
+            tms = self.rt.tms
+            vals = dict(profit=pr, entry_price=self.lpx[r, c], exit_price=p, entry_time=tms[self.lt[r, c]],
+                        exit_time=np.full(len(r), tms[t]), entry_bar_index=self.lbk[r, c].astype(float),
+                        exit_bar_index=self.rt.bi[r].astype(float), size=d * qq)
+            cnt = self.nclosed.copy()
+            for k in range(len(r)):  # 依序寫入環狀緩衝（同一檔同一根可能平多個 lot）
+                rr = r[k]
+                slot = cnt[rr] % K
+                for nm, v in vals.items():
+                    self.ct[nm][rr, slot] = v[k]
+                cnt[rr] += 1
         np.add.at(self.nclosed, r, 1)
         np.add.at(self.nwin, r, (pr > 0).astype(np.int64))
         self.lq = self.lq - q
@@ -154,6 +183,45 @@ class Broker:
         self.n[r] += 1
         self.d[r] = dirn[r]
 
+    def _fill(self, o, f, px, code, t):
+        dr = o["dir"].astype(np.int64)
+        if o.get("ord"):
+            self._order_fill(f, dr, px, code, t, o["qty"])
+        else:
+            self._open(f, dr, px, code, t, o["qty"])
+        o["act"][f] = False
+
+    def _order_fill(self, m, dirn, px, code, t, qty):
+        """strategy.order：以淨部位計算。反向部位先依 FIFO 減倉，多出的數量才開新倉；不受 pyramiding 限制。"""
+        q = qty if qty is not None else np.full(self.N, nan)
+        q = np.where(np.isnan(q), self._default_qty(px), q)
+        q = np.where((q > 0) & np.isfinite(q), q, 1.0)
+        opp = m & (self.n > 0) & (self.d != dirn)
+        rem = np.where(m, q, 0.0)
+        if opp.any():
+            tot = np.where(self.lot_valid(), self.lq, 0).sum(1)
+            qc = np.where(opp, np.minimum(q, tot), 0.0)
+            sel = self.lot_valid() & opp[:, None]
+            self._close_lots(sel, px, t, np.where(opp, qc / np.where(tot > 0, tot, 1), nan))
+            rem = np.where(opp, q - qc, rem)
+        op = m & (rem > EPS)
+        full = op & (self.n >= self.W)
+        if full.any():
+            self.notes.add("order lots overflow")
+        op = op & ~full
+        if not op.any():
+            return
+        r = np.nonzero(op)[0]
+        j = self.n[r]
+        self.lpx[r, j] = px[r]
+        self.lq[r, j] = rem[r]
+        self.lq0[r, j] = rem[r]
+        self.lt[r, j] = t
+        self.lbk[r, j] = self.rt.bi[r]
+        self.lid[r, j] = code
+        self.n[r] += 1
+        self.d[r] = dirn[r]
+
     # ------------------------------------------------ 每根 K 線開始：撮合
     def process_bar(self, t, O, H, L, C, valid):
         self._market(t, O, valid)
@@ -172,8 +240,7 @@ class Broker:
             px = np.where(hit2, np.where(buy, np.minimum(O, lim), np.maximum(O, lim)), px)
             f = hit | hit2
             if f.any():
-                self._open(f, dr.astype(np.int64), px, code, t, o["qty"])
-                o["act"][f] = False
+                self._fill(o, f, px, code, t)
         self._exits(t, O, H, L, C, valid)
         self._cleanup()
 
@@ -197,8 +264,7 @@ class Broker:
         for code, o in self.pent.items():
             mk = o["act"] & valid & np.isnan(o["lim"]) & np.isnan(o["stp"])
             if mk.any():
-                self._open(mk, o["dir"].astype(np.int64), px, code, t, o["qty"])
-                o["act"][mk] = False
+                self._fill(o, mk, px, code, t)
 
     def _exits(self, t, O, H, L, C, valid):
         tick = self.tick
@@ -219,8 +285,10 @@ class Broker:
             stop = grid(np.where(lng, np.nanmax(S, 0), np.nanmin(S, 0)), ~lng, tick)
             Lm = np.stack([e["limit"], epx + d * e["profit"] * tick])
             lim = grid(np.where(lng, np.nanmin(Lm, 0), np.nanmax(Lm, 0)), lng, tick)
-            s_hit = a & np.where(lng, L <= stop, H >= stop)
-            l_hit = a & np.where(lng, H >= lim, L <= lim)
+            trows = a & ~np.isnan(e["toff"])  # 有移動停損的部位改用下方的 K 線內路徑模擬
+            ar_ = a & ~trows
+            s_hit = ar_ & np.where(lng, L <= stop, H >= stop)
+            l_hit = ar_ & np.where(lng, H >= lim, L <= lim)
             s_px = np.where(lng, np.minimum(O, stop), np.maximum(O, stop))
             l_px = np.where(lng, np.maximum(O, lim), np.minimum(O, lim))
             both = s_hit & l_hit
@@ -239,22 +307,48 @@ class Broker:
                 self._close_lots(ss, px, t, self._frac(ss, e["qp"], e["qa"]))
                 e["act"][f] = False
                 e["done"][f] = True
-            # 移動停損：本根內啟動與更新最佳價，並檢查本根剩餘路徑是否碰到新的移動停損
-            if not np.isnan(e["toff"]).all():
-                still = a & ~f
+            # 移動停損：依 TV 的 K 線內路徑（開盤離高點近 → O→H→L→C，否則 O→L→H→C）逐段模擬：
+            # 價格到達啟動價才開始追蹤；有利方向先檢查限價、更新最佳價；不利方向檢查 max(固定停損, 最佳價 − offset)
+            if trows.any():
+                still = trows
+                fstop = np.where(lng, np.nanmax(S[:2], 0), np.nanmin(S[:2], 0))
                 actp = np.where(np.isnan(e["tpx"]), epx + d * e["tpts"] * tick, e["tpx"])
-                arm = still & ~np.isnan(e["toff"]) & np.where(lng, H >= actp, L <= actp)
-                e["armed"] |= arm
-                bx = np.where(lng, np.fmax(e["best"], H), np.fmin(e["best"], L))
-                e["best"] = np.where(still & e["armed"], bx, e["best"])
-                trl = grid(e["best"] - d * e["toff"] * tick, ~lng, tick)
                 high_first = (H - O) < (O - L)
-                after = np.where(lng, np.where(high_first, L, C), np.where(high_first, C, H))
-                hit = still & e["armed"] & np.where(lng, after <= trl, after >= trl)
+                pts = [O, np.where(high_first, H, L), np.where(high_first, L, H), C]
+                armed = e["armed"].copy()
+                best = e["best"].copy()
+                hit = np.zeros(self.N, bool)
+                hpx = np.full(self.N, nan)
+                for k in range(4):
+                    p1 = pts[k]
+                    live = still & ~hit
+                    trl = np.where(armed, best - d * e["toff"] * tick, nan)
+                    stp = grid(np.where(lng, np.fmax(fstop, trl), np.fmin(fstop, trl)), ~lng, tick)
+                    if k == 0:
+                        hs = live & np.where(lng, p1 <= stp, p1 >= stp)
+                        hl = live & ~hs & np.where(lng, p1 >= lim, p1 <= lim)
+                        hpx = np.where(hs | hl, p1, hpx)
+                        hit |= hs | hl
+                    else:
+                        p0 = pts[k - 1]
+                        adverse = np.where(lng, p1 < p0, p1 > p0)
+                        hs = live & adverse & np.where(lng, p1 <= stp, p1 >= stp)
+                        hl = live & ~adverse & np.where(lng, p1 >= lim, p1 <= lim)
+                        hpx = np.where(hs, np.where(lng, np.minimum(stp, p0), np.maximum(stp, p0)), hpx)
+                        hpx = np.where(hl, np.where(lng, np.maximum(lim, p0), np.minimum(lim, p0)), hpx)
+                        hit |= hs | hl
+                    live = live & ~hit
+                    reach = np.where(lng, p1 >= actp, p1 <= actp)
+                    newarm = live & ~armed & reach
+                    best = np.where(newarm, actp if k > 0 else p1, best) if k > 0 else np.where(newarm, p1, best)
+                    armed = armed | newarm
+                    best = np.where(live & armed, np.where(lng, np.fmax(best, p1), np.fmin(best, p1)), best)
+                e["armed"] = np.where(still, armed, e["armed"])
+                e["best"] = np.where(still, best, e["best"])
                 if hit.any():
                     sel = self.lots_of(key)
                     ss = sel & hit[:, None]
-                    self._close_lots(ss, trl, t, self._frac(ss, e["qp"], e["qa"]))
+                    self._close_lots(ss, hpx, t, self._frac(ss, e["qp"], e["qa"]))
                     e["act"][hit] = False
                     e["done"][hit] = True
 
@@ -263,7 +357,7 @@ class Broker:
             has = self.lots_of(key).any(1)
             pend = np.zeros(self.N, bool)
             for code, o in self.pent.items():
-                if key == ALL or code == key:
+                if (key == ALL or code == key) and not o.get("ord"):  # strategy.order 的待成交單不保留 exit
                     pend |= o["act"]
             dead = e["act"] & ~has & ~pend
             if dead.any():
@@ -286,13 +380,14 @@ class Broker:
                 ok_s = ~np.isnan(o["stp"]) & np.where(buy, C >= o["stp"], C <= o["stp"])
                 f = a & (ok_l | ok_s)
                 if f.any():
-                    self._open(f, o["dir"].astype(np.int64), C, code, t, o["qty"])
-                    o["act"][f] = False
+                    self._fill(o, f, C, code, t)
+            # 收盤成交模式：本根新下的 exit 若以收盤價已可成交，也在收盤成交（TV）
+            self._exits(t, C, C, C, C, valid)
             self._cleanup()
 
     # ------------------------------------------------ 策略 API
     def entry(self, m, id, direction=1, qty=None, limit=None, stop=None, oca_name=None, oca_type=None,
-              comment=None, when=None, alert_message=None, disable_alert=None, **kw):
+              comment=None, when=None, alert_message=None, disable_alert=None, _ord=False, **kw):
         if when is not None:
             m = m & tb(when)
         m = m & np.ones(self.N, bool)
@@ -300,12 +395,22 @@ class Broker:
             return
         code = self.code(id)
         dr = _arr(direction, self.N)
-        blocked = (self.d == dr) & (self.n >= self.P)
-        m = m & ~blocked
+        if self.allow != "all" and not _ord:
+            ok = 1 if self.allow == "long" else -1
+            bad = m & (dr != ok)
+            if bad.any():
+                # TV：不允許的方向的 entry 只會平掉現有部位，不會開新倉
+                self.close_all(bad & (self.d == ok))
+                m = m & ~bad
+                if not m.any():
+                    return
+        if not _ord:
+            blocked = (self.d == dr) & (self.n >= self.P)
+            m = m & ~blocked
         o = self.pent.get(code)
         if o is None:
             o = self.pent[code] = dict(act=np.zeros(self.N, bool), dir=np.zeros(self.N), lim=np.full(self.N, nan),
-                                       stp=np.full(self.N, nan), qty=np.full(self.N, nan))
+                                       stp=np.full(self.N, nan), qty=np.full(self.N, nan), ord=_ord)
         buy = dr > 0
         o["act"][m] = True
         o["dir"][m] = dr[m]
@@ -318,8 +423,8 @@ class Broker:
             q = np.where(np.isnan(q), self._default_qty(ref), q)
         o["qty"][m] = q[m]
 
-    def order(self, m, *a, **k):
-        raise Unsupported("strategy.order")
+    def order(self, m, id, direction=1, qty=None, limit=None, stop=None, **k):
+        self.entry(m, id, direction, qty, limit, stop, _ord=True, **k)
 
     def close(self, m, id, when=None, comment=None, qty=None, qty_percent=None, alert_message=None,
               immediately=False, disable_alert=None, **kw):
@@ -422,8 +527,36 @@ class Broker:
     def closedtrades(self):
         return self.nclosed.astype(float)
 
+    def ct_get(self, name, i):
+        """strategy.closedtrades.<name>(i)；只保留每檔最近 CTK 筆，更早的回傳 na。"""
+        if self.ct is None:
+            return np.full(self.N, nan)
+        i = _arr(i, self.N, nan)
+        ok = ~np.isnan(i) & (i >= 0) & (i < self.nclosed) & (self.nclosed - i <= self.CTK)
+        ii = np.where(ok, i, 0).astype(np.int64)
+        out = self.ct[name][self.ar, ii % self.CTK]
+        return np.where(ok, out, nan)
+
+    def ot_entry_time(self, i):
+        lt = self._lot(self.lt, i, -1)
+        ok = lt >= 0
+        return np.where(ok, self.rt.tms[np.where(ok, lt, 0).astype(np.int64)], nan)
+
+    def ot_profit(self, i):
+        v = (self.rt.cur["close"][:, None] - self.lpx) * self.d[:, None] * self.lq
+        return self._lot(v, i)
+
+    def set_allow(self, v):
+        self.allow = str(v) if v in ("long", "short", "all") else "all"
+
+    def grossprofit(self):
+        return self.gprof.copy()
+
+    def grossloss(self):
+        return self.gloss.copy()
+
     def _lot(self, arr, i, fill=nan):
-        i = np.clip(_arr(i, self.N, 0).astype(np.int64), 0, self.P - 1)
+        i = np.clip(_arr(i, self.N, 0).astype(np.int64), 0, self.W - 1)
         return np.where(i < self.n, arr[self.ar, i].astype(float), fill)
 
     def ot_entry_price(self, i):

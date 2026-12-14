@@ -580,6 +580,31 @@ class obv(TA):
         return self.c(m, np.sign(c["close"] - self.rt.pc) * c["volume"])
 
 
+class pvt(TA):
+    def __init__(self, rt):
+        super().__init__(rt)
+        self.c = cum(rt)
+
+    def __call__(self, m):
+        c = self.rt.cur
+        with np.errstate(all="ignore"):
+            x = (c["close"] - self.rt.pc) / self.rt.pc * c["volume"]
+        return self.c(m, x)
+
+
+class accdist(TA):
+    def __init__(self, rt):
+        super().__init__(rt)
+        self.c = cum(rt)
+
+    def __call__(self, m):
+        c = self.rt.cur
+        h, l, cl = c["high"], c["low"], c["close"]
+        with np.errstate(all="ignore"):
+            x = np.where(((cl == h) & (cl == l)) | (h == l), 0.0, (2 * cl - l - h) / (h - l) * c["volume"])
+        return self.c(m, x)
+
+
 class mfi(TA):
     def __init__(self, rt):
         super().__init__(rt)
@@ -780,6 +805,6 @@ TA_FUNCS = {
     "correlation": correlation, "sar": sar,
 }
 # 不是 ta 命名空間但需要狀態的
-STATEFUL_GLOBAL = {"fixnan": fixnan, "math.sum": msum}
+STATEFUL_GLOBAL = {"fixnan": fixnan, "math.sum": msum, "pvt": pvt, "accdist": accdist}
 # 當變數用的 ta.xxx（不帶括號）
-TA_VARS = {"tr": (tr, ()), "obv": (obv, ())}
+TA_VARS = {"tr": (tr, ()), "obv": (obv, ()), "pvt": (pvt, ()), "accdist": (accdist, ())}

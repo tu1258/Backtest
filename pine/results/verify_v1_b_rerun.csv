@@ -1,0 +1,46 @@
+id,name,status,reason,n_py,n_ts,rate,sec
+c5726df85a,fmz/Supertrend和EMA交叉量化交易策略Supertrend-and-EMA-Crossover-Quantitative-Trading-Stra,unsupported,strategy.risk,0,0,,0
+5cf412bfc0,fmz/多核心回归动态反应器趋势跟踪策略-Multi-Kernel-Regression-Dynamic-Reactor-Trend-Following-Str,fail,,1293,2361,0.3892,23.7
+08358e4683,fmz/布林带和RSI指标组合策略Bollinger-Bands-and-RSI-indicators-strategy,pinets_error,pinets error: Invalid `qty` value (-8628) in the `strategy.entry()` call. Use a positive number less,0,0,,0
+f6db99a3cf,fmz/基于交叉移动均线的趋势追踪自适应期望值评估策略-Trend-Following-Adaptive-Expected-Value-Assessment-S,unsupported,array.new_float,0,0,,0
+5a3b89284f,fmz/基于箱体突破的银弹策略Box-Breakout-Based-Silver-Bullet-Strategy,fail,,3893,0,0.0,13.1
+ee9ddb5e32,fmz/TGT基于价格下跌买入策略-TGT-Falling-Buy-Strategy-Based-on-Price-Decline,fail,,204,213,0.9484,5.7
+eab5571fc8,fmz/移动平均线与相对强弱指数策略-Moving-Average-and-Relative-Strength-Index-Strategy,no_trades,,0,0,,4.4
+8b8811b00f,fmz/双MACD趋势信号捕捉与过滤量化策略-Dual-MACD-Trend-Signal-Capture-and-Filtering-Quantitative,pass,,319,319,1.0,9.0
+e0e96d5da4,fmz/动态ATR网格回撤捕捉量化交易策略-Dynamic-ATR-Grid-Pullback-Capture-Quantitative-Trading-Str,unsupported,array.new_float,0,0,,0
+f0ee1995a7,fmz/基于多尺度唐奇逐步通道的交易策略Donchain-Channel-Based-Trading-Strategy,pass,,57,57,1.0,12.2
+29306b5202,fmz/双SuperTend与MACD组合交易策略Dual-SuperTrend-with-MACD-Combination-Trading-Strategy,pinets_error,pinets error: strategy.entry() called before strategy() declaration,0,0,,0
+fb884ecb02,fmz/望远适应-CCI-底部捕捉商品交易策略Extended-Adaptive-CCI-Bottom-Fishing-Trading-Strategy-for,fail,,4736,4744,0.8911,10.9
+b0f094596d,fmz/动态布林带结合PSAR指标的高级量化交易策略-Advanced-Quantitative-Trading-Strategy-Combining-Dyna,no_trades,,0,0,,6.9
+b491bb4f4f,fmz/高级布林带指标组合动态趋势突破交易策略-Advanced-Bollinger-Bands-Multi-Indicator-Dynamic-Trend-B,pass,,154,154,0.9675,7.7
+f864148580,fmz/动态意识形态趋势反转策略Dynamic-Pattern-Trend-Reversal-Strategy,fail,,809,499,0.2608,9.5
+469660931b,fmz/开盘驱动策略Open-Drive-Strategy,fail,,67,0,0.0,16.2
+e679c29b43,fmz/基于SSL的均线趋势跟随策略Trend-Following-Strategy-Based-on-SSL-Baseline,fail,,2139,2035,0.9434,26.9
+f1af4b7c43,fmz/高低点自动预测与交易策略High-Low-Automatic-Forecasting-and-Trading-Strategy,no_trades,,0,0,,5.3
+8e8cf8f377,fmz/RSI指标吸盘交易策略RSI-Indicator-Grid-Trading-Strategy,no_trades,,0,0,,7.6
+7112859571,fmz/月末反转DCA策略Monthly-Reversal-DCA-Strategy,pinets_error,pinets error: strategy.entry() called before strategy() declaration,0,0,,0
+3ca413441a,fmz/双均线交叉结合赫尔移动平均线量化策略-Dual-Hull-Moving-Average-Crossover-Quantitative-Strategy,fail,,4299,0,0.0,6.2
+6cb50437b9,fmz/价格动量追踪止损策略Price-Momentum-Tracking-Stop-Loss-Strategy,unsupported,array.new_float,0,0,,0
+59b5ef56c2,fmz/K线连续数目牛熊判断策略-K-Consecutive-Candles-Bull-Bear-Strategy,fail,,2383,2589,0.7547,11.3
+5ca5bdfd2c,fmz/Donchian突破交易策略-Donchian-Breakout-Trading-Strategy,fail,,421,426,0.9437,12.7
+0e0e7b66ce,fmz/双重超强趋势跟踪止损策略Dual-Strong-Trend-Tracking-Stop-Loss-Strategy,fail,,1219,1454,0.8246,15.6
+a0a2601623,fmz/RSI与布林带支撑阻力动态结合量化策略RSI-Combined-with-Bollinger-Bands-and-Dynamic-Support-Res,unsupported,array.new_float,0,0,,0
+37ecb1b7d1,fmz/TrippleMACD均线交叉与相对强弱指标结合的高频加密货币交易策略High-Frequency-Cryptocurrency-Trading-Str,fail,,115,99,0.6552,21.7
+2c941eda1c,fmz/EMA交叉与布林带双重入场策略结合趋势跟踪与波动突破的量化交易系统EMA-Crossover-with-Bollinger-Bands-Double-E,py_error,OverflowError: Cannot convert Timestamp to nanoseconds without overflow. Use `.a @^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^,0,0,,0
+9541928ed3,fmz/Big-Snapper-Alerts-R30-Chaiking-Volatility-condition-TP-RSI,fail,,1173,0,0.0,30.7
+5105724b65,fmz/双均线交叉带定时交易窗口与止盈止损策略-Dual-Moving-Average-Crossover-with-Trading-Window-and-Ri,no_trades,,0,0,,6.6
+815f373899,fmz/Chande-Kroll止损动态ATR趋势跟踪策略-Chande-Kroll-Stop-Dynamic-ATR-Trend-Following-Stra,pinets_error,pinets error: Invalid `qty` value (-191.4145829813854) in the `strategy.entry()` call. Use a positiv,0,0,,0
+0fa38e5027,fmz/动态止损布林带策略Dynamic-Stop-Loss-Bollinger-Bands-Strategy,no_trades,,0,0,,10.1
+5616da033d,fmz/动量阈值驱动的平衡力量交易策略-Momentum-Threshold-Driven-Balance-of-Power-Trading-Strategy,pinets_error,pinets error: Invalid `qty` value (-31683.934947544156) in the `strategy.entry()` call. Use a positi,0,0,,0
+6fc6045da8,fmz/基于市场多空力量的Ichimoku云突破策略Market-Sentiment-Based-Ichimoku-Breakout-Strategy,unsupported,dynamic order id,0,0,,0
+1012cf1982,fmz/多指标趋势跟随与动量结合的高级量化交易策略-Advanced-Multi-Indicator-Trend-Following-and-Momentum-,no_trades,,0,0,,6.8
+7241fb34dd,fmz/动态网格交易策略Dynamic-Grid-Trading-Strategy,unsupported,parse: no viable alternative at input 'strategy.initial_capital =',0,0,,0
+32d64843e3,fmz/FVG动量短线交易策略-FVG-Momentum-Scalping-Strategy,fail,,4794,4664,0.5505,8.8
+f275f45564,fmz/基于Heikin-Ashi-ROC百分位数的交易策略Heikin-Ashi-ROC-Percentile-Trading-Strategy,unsupported,ta.percentile_linear_interpolation,0,0,,0
+e09d903846,fmz/基于双指标交叉确认的动量波动量化交易策略-Dual-Indicator-Cross-Confirmation-Momentum-Volume-Quant,fail,,396,0,0.0,6.3
+d9c2b0c2d3,fmz/动量反转策略Momentum-Reversal-Trading-Strategy,unsupported,parse: no viable alternative at input 'strategy.initial_capital =',0,0,,0
+356ff5e45f,fmz/高效趋势捕捉型指数移动平均线交叉与动态追踪止损策略-Advanced-Trend-Capture-EMA-Crossover-Strategy-with,fail,,13891,13914,0.5555,10.3
+8f13181e64,fmz/基于成交量热图与实时价格的买卖策略-Buy-and-Sell-Volume-Heatmap-with-Real-Time-Price-Strategy,unsupported,array.new_float,0,0,,0
+1fc2020048,fmz/基于RSI信号线交叉的多周期趋势跟踪交易策略-Multi-Period-RSI-Signal-Line-Crossover-Trend-Followin,fail,,480,329,0.6813,6.9
+5fbb4ecb60,fmz/多重技术指标趋势反转量化交易策略结合动态SAR参数优化系统-Multi-Technical-Indicator-Trend-Reversal-Quant,fail,,71,71,0.9315,6.0
+7dc17490ea,fmz/SAR-3SMMA-with-SL-TP,pinets_error,pinets error: strategy.exit() called before strategy() declaration,0,0,,0

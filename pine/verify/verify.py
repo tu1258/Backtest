@@ -127,10 +127,19 @@ def main():
     ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--out", default=os.path.join(ROOT, "pine", "results", "verify_v0.csv"))
     ap.add_argument("--details", default=None)
+    ap.add_argument("--grep", default=None, help="只驗證原始碼符合此正規表示式的策略（除錯用）")
+    ap.add_argument("--ids", default=None, help="逗號分隔的策略 id（除錯用）")
+    ap.add_argument("--timeout", type=int, default=180, help="PineTS 逾時秒數")
     a = ap.parse_args()
     P = load_panel()
     pool = stock_pool(P)
-    S = strategy_list()[a.offset:a.offset + a.n]
+    S = strategy_list()
+    if a.ids:
+        want = set(a.ids.split(","))
+        S = [x for x in S if x["id"] in want]
+    if a.grep:
+        S = [x for x in S if re.search(a.grep, x["code"], re.M)]
+    S = S[a.offset:a.offset + a.n]
     rows = []
     details = {}
     t00 = time.time()
@@ -159,7 +168,7 @@ def main():
             r.update(status="py_error", reason=(type(e).__name__ + ": " + str(e))[:80] + " @" + tb[-3].strip()[:60])
             rows.append(r)
             continue
-        out, err = run_pinets(s["code"], P, cols)
+        out, err = run_pinets(s["code"], P, cols, timeout=a.timeout)
         if err:
             r.update(status="pinets_error", reason=err[:100])
             rows.append(r)

@@ -41,10 +41,13 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
     rt.pc = np.full(N, nan)
     rt.cur = {}
     rt.t = 0
+    rt.tms = tms
     sa = meta["strategy"]
     S = Broker(rt, pyramiding=sa.get("pyramiding", 1) or 1, pooc=bool(sa.get("process_orders_on_close", False)),
                conservative=conservative, initial_capital=float(sa.get("initial_capital", 1e6) or 1e6),
-               qty_type=sa.get("default_qty_type", "fixed"), qty_value=sa.get("default_qty_value", 1))
+               qty_type=sa.get("default_qty_type", "fixed"), qty_value=sa.get("default_qty_value", 1),
+               width=40 if "S.order(" in src else None)
+    S.track_ct = "S.ct_get(" in src
     env = Env()
     env.S = S
     env.V = {k: np.full(N, nan) for k in meta["vkeys"]}
@@ -52,7 +55,7 @@ def run(src, meta, P, cols=None, t0=0, t1=None, conservative=True, verbose=False
     env.Hs = {k: Ring(N, cap) for k, cap in meta["hist"].items()}
     T = []
     for f in meta["ta_sites"]:
-        cls = TAm.TA_FUNCS.get(f) or TAm.STATEFUL_GLOBAL.get(f) or {"obv": TAm.obv}.get(f)
+        cls = TAm.TA_FUNCS.get(f) or TAm.STATEFUL_GLOBAL.get(f) or {"obv": TAm.obv, "pvt": TAm.pvt, "accdist": TAm.accdist}.get(f)
         if cls is None:
             raise Unsupported("ta." + f)
         T.append(cls(rt))

@@ -12,20 +12,47 @@
 - （無）
 
 ## 下一步（依序）
-1. [ ] 轉換器 v1：擴充支援並修不一致，目標 v5/v6 非多週期 2,463 個中 ≥ 1,000 個通過驗證。
-   - 先跑 `python -m pine.verify.verify --n 300 --offset 100 --out pine/results/verify_v1_b.csv` 看更大樣本的失敗原因分佈，依頻率修。
-   - 已知待做：`strategy.order`（46 個策略用到）、`array.*`（75）、`strategy.opentrades.entry_time`/`closedtrades.*`、
-     `time(timeframe, session)`（日線上可當作 always true）、`str.split`、`syminfo.basecurrency`、`strategy.commission.*` 常數、`ta.pvt` 等量能指標、`while`、`ForIn`。
-   - 已知不一致（見下方「v0 驗證」）：多個 exit 同時掛在同一 entry 時的數量分配（TV 的 exit 數量保留/OCA reduce）、
-     「次跳動」超小停損與反手同根的處理、pyramiding 多 lot 時 strategy.close 的配對。
-   - 驗證速度：單一策略中位 6.6 秒；有一個策略 216 秒（for 迴圈很多），之後可對 verify 加逾時。
-2. [ ] 驗證可以分批：每次執行跑 200–300 個（約 30–40 分鐘），結果累積在 `pine/results/verify_*.csv`。
-3. [ ] 全市場回測腳本（PLAN 階段 4）：`pine/scripts/run_all.py` 對所有通過驗證的策略跑全 panel，
+1. [ ] 轉換器 v1（進行中）：目標 v5/v6 非多週期 2,463 個中 ≥ 1,000 個通過驗證。目前累計通過 **188**（`pine/results/verified_pass.csv`）。
+   - 繼續分批驗證新的策略：`python -W ignore -m pine.verify.verify --n 150 --offset 250 --out pine/results/verify_v1_c.csv --details /tmp/x.json`
+     （2 核心機器上約 20–25 分鐘；跑完把通過的 id 併入 verified_pass.csv，見本次紀錄的合併方式）。之後 offset 400、550…
+   - 待做功能（依策略數）：`array.*`（75 個策略；建議做成每檔一列的 (N, cap) 矩陣 + size 向量，支援 new_float/push/get/set/size/pop/shift/unshift/clear/remove/sum/avg/max/min/from）、
+     `strategy.risk.*` 其餘函式（allow_entry_in 已做）、`while`、`for ... in`、`str.split`/`str.tonumber`、`ta.percentile_linear_interpolation`/`nearest_rank`、動態 order id。
+   - 已知不一致待查（`verify_v1_b_rerun.csv`、`verify_v1_a.csv` 的 fail）：5cf412bfc0、356ff5e45f（大量交易、0.56）、32d64843e3（FVG，0.55）、
+     1fc2020048、37ecb1b7d1（交易數不同）、f864148580（opentrades.entry_time，0.26）、0e0e7b66ce（closedtrades.profit，0.82）、
+     59b5ef56c2（0.75）、b6aef070a9/6ea23d8599（多個部分出場數量保留）、0dfc42341c（pyramiding=5）、9865e287ab（次跳動停損）、
+     f194c121ba（ta.pvt 公式與 PineTS 相同，差異在別處，可能是函式內 var）。
+   - PineTS 0 筆而我們有交易（可能是 PineTS 限制，不算轉換錯誤，但目前算不通過）：3ca413441a（ta.wma 長度為小數 4.5）、9541928ed3、e09d903846。
+2. [ ] 全市場回測腳本（PLAN 階段 4）：`pine/scripts/run_all.py` 對所有通過驗證的策略跑全 panel，
    交易紀錄存 parquet 上傳 Release（不要 commit 大檔），每策略摘要寫 `pine/results/summary.csv`。
-   回測用 `conservative=True`（同根停損停利先算停損）；驗證用 TV 規則。
-4. [ ] 統計控制（PLAN 第 3 節）：A/B 股票分組、2006–2015 / 2016–2026、隨機對照組、成本 0.1%/0.2%。
+   回測用 `conservative=True`（同根停損停利先算停損）；驗證用 TV 規則。可以在驗證累積到幾百個後就先開始（與驗證交錯進行）。
+3. [ ] 統計控制（PLAN 第 3 節）：A/B 股票分組、2006–2015 / 2016–2026、隨機對照組、成本 0.1%/0.2%。
 
 ## 紀錄
+
+### 2026-12-14（第 2 次自動執行，13:38–14:25 UTC）
+- **PineTS 驗證設定修正**：`new PineTS(bars, tick, "D")` 指定日線。之前 PineTS 以為不是日線，`timeframe.isdaily`、`timeframe.period == 'D'`
+  等判斷與 TV 不同，造成假的不一致（例：f0ee1995a7 由 0% → 100%、8a3fcf52cc 由 15% → 100%）。
+- **新功能**：
+  - `strategy.order`：以淨部位計算（反向先 FIFO 減倉、多的才開新倉），不受 pyramiding 限制（lot 陣列寬度 40）；
+    待成交的 order 不會讓 `strategy.exit` 存活（與 PineTS/TV 一致）。
+  - `strategy.closedtrades.*(i)`（profit/entry_price/exit_price/entry_time/exit_time/entry_bar_index/exit_bar_index/size；每檔保留最近 32 筆）、
+    `strategy.opentrades.entry_time/profit`、`strategy.grossprofit/grossloss/eventrades`、`strategy.risk.allow_entry_in`。
+  - 顏色改成數值（RGB<<8|透明度）：`tcolor == color.red`、`color.new`、`color.rgb`、`#RRGGBB` 都能比較（之前一律 None → 比較全錯）。
+  - `ta.pvt`、`ta.accdist`；`strategy.commission.*`、`strategy.oca.*`、`syminfo.basecurrency/minmove/pricescale` 等常數；`timestamp()` 參數為 series 時向量化。
+  - `time(tf, session)` 仍標記不支援：PineTS 在日線上回傳 na（2 個策略 0 筆交易），無法驗證 TV 行為。
+- **撮合修正**：
+  - `process_orders_on_close=true` 時，本根新下且以收盤價已可成交的 exit 在收盤成交（8b8811b00f 由 51% → 100%）。
+  - 移動停損改成 K 線內路徑逐段模擬（開盤離高點近 → O→H→L→C，否則 O→L→H→C），固定停損/限價/移動停損在同一路徑上依先後判斷
+    （b491bb4f4f 由 54% → 97%）。
+- `verify.py` 新增 `--ids`、`--grep`、`--timeout`。
+- **驗證結果**：
+  - v0 的同 100 個（`verify_v1_a.csv`）：通過 80（v0 為 78）、不一致 10、未支援 5、無交易 3、PineTS 錯誤 2；**沒有任何原本通過的策略退步**。
+  - 新的 150 個（offset 100；`verify_v1_b_pre.csv` 用修正前的程式跑，不通過的 45 個用新程式重跑 → `verify_v1_b_rerun.csv`）：通過 108/150（72%）。
+    不能比對的：PineTS 錯誤 6、兩邊無交易 7、未支援 10（array 5 個）。可比對的策略中通過率約 86%。
+  - 含新功能的策略抽 40 個（`verify_v1_feat.csv`）：通過 29。
+  - 累計通過（去重）188 個 → `pine/results/verified_pass.csv`（其中 b_pre 的 105 個是修正前的程式通過的；本次修正在 v0 的 100 個上沒有造成退步）。
+- 速度：2 核心機器、兩個驗證同時跑時每個策略約 10–20 秒；單獨跑 100 個約 17 分鐘。
+- 觀察：pynescript 解析很慢（約 1 秒/策略），全部 2,463 個只做轉換就要約 40 分鐘，不適合在一次執行裡掃全部。
 
 ### 2026-12-14（第 1 次自動執行）
 - 確認 Release `pine-data` 已由 `pine_data.yml` 產生：`panel.npz`（5,525 日 × 4,871 檔，2005-01-03 ～ 2026-12-14；最後一列全為 NaN，當天還沒收盤，程式會自動跳過）。

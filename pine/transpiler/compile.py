@@ -46,11 +46,25 @@ STRAT_SIG = {
              "comment_trailing", "alert_message", "alert_profit", "alert_loss", "alert_trailing", "disable_alert"],
     "close": ["id", "comment", "qty", "qty_percent", "alert_message", "immediately", "disable_alert"],
     "close_all": ["comment", "alert_message", "immediately", "disable_alert"],
-    "cancel": ["id"], "cancel_all": [], "order": ["id", "direction", "qty", "limit", "stop"],
+    "cancel": ["id"], "cancel_all": [], "order": ["id", "direction", "qty", "limit", "stop", "oca_name", "oca_type", "comment", "alert_message", "disable_alert"],
 }
 BROKER_KW = {"id", "direction", "qty", "limit", "stop", "oca_name", "oca_type", "comment", "alert_message",
              "disable_alert", "from_entry", "qty_percent", "profit", "loss", "trail_price", "trail_points",
              "trail_offset", "immediately", "when"}
+
+# 顏色以數值表示（RGB<<8 | 透明度），讓策略邏輯中的顏色比較（tcolor == color.red）能運作
+TV_COLORS = {"aqua": 0x00BCD4, "black": 0x363A45, "blue": 0x2196F3, "fuchsia": 0xE040FB, "gray": 0x787B86,
+             "green": 0x4CAF50, "lime": 0x00E676, "maroon": 0x880E4F, "navy": 0x311B92, "olive": 0x808000,
+             "orange": 0xFF9800, "purple": 0x9C27B0, "red": 0xFF5252, "silver": 0xB2B5BE, "teal": 0x00897B,
+             "white": 0xFFFFFF, "yellow": 0xFFEB3B}
+
+
+def hex_color(v):
+    h = v[1:]
+    rgb = int(h[:6], 16)
+    t = round((255 - int(h[6:8], 16)) / 255 * 100) if len(h) == 8 else 0
+    return float(rgb * 256 + t)
+
 
 IGNORE_NS = {"plot", "plotshape", "plotchar", "plotarrow", "plotcandle", "plotbar", "bgcolor", "barcolor", "fill",
              "hline", "alertcondition", "alert", "label", "line", "box", "table", "linefill", "polyline", "chart",
@@ -441,6 +455,8 @@ class Compiler:
                 return repr(v)
             if v is None:
                 return "nan"
+            if getattr(e, "kind", None) == "#" and re.fullmatch(r"#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?", str(v)):
+                return repr(hex_color(v))
             return repr(v)
         if isinstance(e, A.Name):
             return self.name(e.id)
@@ -537,18 +553,26 @@ class Compiler:
             "strategy.position_size": "S.position_size()", "strategy.position_avg_price": "S.position_avg_price()",
             "strategy.opentrades": "S.opentrades()", "strategy.closedtrades": "S.closedtrades()",
             "strategy.netprofit": "S.netprofit()", "strategy.openprofit": "S.openprofit()",
+            "strategy.grossprofit": "S.grossprofit()", "strategy.grossloss": "S.grossloss()",
+            "strategy.eventrades": "S.neven.astype(float)",
             "strategy.equity": "S.equity()", "strategy.initial_capital": "S.cap0",
             "strategy.wintrades": "S.nwin.astype(float)", "strategy.losstrades": "(S.nclosed - S.nwin).astype(float)",
+            "strategy.commission.percent": "'percent'", "strategy.commission.cash_per_contract": "'cpc'",
+            "strategy.commission.cash_per_order": "'cpo'", "strategy.oca.cancel": "'cancel'",
+            "strategy.oca.reduce": "'reduce'", "strategy.oca.none": "'none'", "syminfo.basecurrency": "''",
+            "syminfo.volumetype": "'base'", "syminfo.mincontract": "1.0", "syminfo.minmove": "1.0", "syminfo.pricescale": "100.0",
             "dayofweek.sunday": "1", "dayofweek.monday": "2", "dayofweek.tuesday": "3", "dayofweek.wednesday": "4",
             "dayofweek.thursday": "5", "dayofweek.friday": "6", "dayofweek.saturday": "7",
-            "ta.vwap": "B['hlc3']", "ta.accdist": None, "ta.iii": None, "ta.nvi": None, "ta.pvi": None,
-            "ta.pvt": None, "ta.wad": None, "ta.wvad": None,
+            "ta.vwap": "B['hlc3']", "ta.iii": None, "ta.nvi": None, "ta.pvi": None,
+            "ta.wad": None, "ta.wvad": None,
         }
+        if head == "color" and dn.split(".")[-1] in TV_COLORS:
+            return repr(float(TV_COLORS[dn.split(".")[-1]] * 256))
         if dn in consts:
             if consts[dn] is None:
                 raise Unsupported(dn)
             return consts[dn]
-        if dn in ("ta.tr", "ta.obv"):
+        if dn in ("ta.tr", "ta.obv", "ta.pvt", "ta.accdist"):
             return self.ta_site(dn[3:], ["False"] if dn == "ta.tr" else [], m)
         if head in CONST_NS or head in IGNORE_NS:
             return "None"
@@ -598,7 +622,7 @@ class Compiler:
         return out
 
     def ta_site(self, fname, args, m, kwargs=None):
-        if fname not in TAm.TA_FUNCS and fname not in TAm.STATEFUL_GLOBAL and fname not in ("tr", "obv"):
+        if fname not in TAm.TA_FUNCS and fname not in TAm.STATEFUL_GLOBAL and fname not in ("tr", "obv", "pvt", "accdist"):
             raise Unsupported(f"ta.{fname}")
         i = len(self.ta_sites)
         self.ta_sites.append(fname)
@@ -659,6 +683,15 @@ class Compiler:
             return self.strategy_call(parts, e, m)
         if head in ("array", "matrix", "map", "request", "ticker"):
             raise Unsupported(dn)
+        if dn in ("color.rgb", "color.new"):
+            sig = ["red", "green", "blue", "transp"] if dn == "color.rgb" else ["color", "transp"]
+            amap = self.args_map(e, sig, m, dn)
+            a = [f"num({self.expr(amap[k], m)})" if k in amap else "0.0" for k in sig]
+            if dn == "color.rgb":
+                return f"(np.round({a[0]}) * 16777216.0 + np.round({a[1]}) * 65536.0 + np.round({a[2]}) * 256.0 + np.round({a[3]}))"
+            return f"(np.floor({a[0]} / 256.0) * 256.0 + np.round({a[1]}))"
+        if dn in ("color.r", "color.g", "color.b", "color.t", "color.from_gradient"):
+            return "nan"
         if head in IGNORE_NS:
             return "None"
         if head == "str":
@@ -706,6 +739,7 @@ class Compiler:
         if dn in ("year", "month", "dayofmonth", "dayofweek", "weekofyear", "hour", "minute", "second"):
             return f"R.tpart({dn!r}, {args[0]})"
         if dn in ("time", "time_close"):
+            # time(timeframe, session)：PineTS 在日線上回傳 na（無法驗證 TV 行為），先標記不支援
             if len(args) >= 2 or "session" in kws:
                 raise Unsupported("time() with session")
             return f"B[{dn!r}]"
@@ -734,6 +768,16 @@ class Compiler:
             return f"S.ot_entry_bar_index({args[0]})"
         if f == "opentrades.size":
             return f"S.ot_size({args[0]})"
+        if f == "opentrades.entry_time":
+            return f"S.ot_entry_time({args[0]})"
+        if f == "opentrades.profit":
+            return f"S.ot_profit({args[0]})"
+        ctn = {"profit", "entry_price", "exit_price", "entry_time", "exit_time", "entry_bar_index", "exit_bar_index",
+               "size"}
+        if f.startswith("closedtrades.") and f.split(".", 1)[1] in ctn:
+            return f"S.ct_get({f.split('.', 1)[1]!r}, {args[0]})"
+        if f == "risk.allow_entry_in":
+            return f"S.set_allow({args[0]})"
         if f.startswith("risk."):
             raise Unsupported("strategy.risk")
         raise Unsupported(f"strategy.{f}")
